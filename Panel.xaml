@@ -21,7 +21,7 @@
   </Style>
  </Window.Resources>
  <Grid x:Name="Root" Margin="4,4,4,6">
-  <Grid.RenderTransform><TranslateTransform x:Name="Slide"/></Grid.RenderTransform>
+  <Grid x:Name="Surface">
   <Canvas><Path Width="400" Height="{Binding ActualHeight, ElementName=Root}" Data="M 0,13 L 13,0 400,0 400,282 383,299 0,299 Z" Stretch="Fill" Stroke="#995C5061">
    <Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0.65,1">
     <GradientStop Color="#FA251421" Offset="0"/><GradientStop Color="#F6081320" Offset="0.53"/><GradientStop Color="#F607171F" Offset="1"/>
@@ -70,7 +70,7 @@
     <StackPanel x:Name="Feed"/>
    </ScrollViewer>
    <TextBlock x:Name="Notice" FontSize="13" Foreground="#FF959A" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
-   <Grid Height="44" Margin="0,2,0,0">
+   <Grid x:Name="Composer" Height="44" Margin="0,2,0,0">
     <Grid Margin="0,0,87,0" Background="#BC112B36">
      <Border BorderThickness="0,0,0,1" BorderBrush="#8A56E5F8"/>
      <TextBlock x:Name="Hint" IsHitTestVisible="False" Text="输入回复…" FontSize="14" Foreground="#88B3C0" Margin="12,0" VerticalAlignment="Center"/>
@@ -86,7 +86,7 @@
      </Grid>
     </Button>
    </Grid>
-   <Grid Margin="0,11,0,0">
+   <Grid x:Name="Footer" Margin="0,11,0,0">
     <TextBlock x:Name="Foot" Foreground="#92AAB8" FontSize="11.5" Text="Ctrl + Enter 发送"/>
     <TextBlock x:Name="Counter" Foreground="#8DADBE" FontSize="11.5" HorizontalAlignment="Right" Text="60 秒后清空"/>
    </Grid>
@@ -94,5 +94,6 @@
   <Border Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="380" Background="#254454"/>
   <Border x:Name="Progress" Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="380" Background="#55F3FF"/>
   <Path Data="M0,33 L17,16 V0" Stroke="#55F3FF" StrokeThickness="2" VerticalAlignment="Bottom" HorizontalAlignment="Right"/>
+  </Grid>
  </Grid>
 </Window>

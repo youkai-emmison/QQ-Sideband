@@ -9,7 +9,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Forms=System.Windows.Forms;
@@ -80,6 +79,7 @@ internal sealed partial class App {
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
             window=(Window)XamlReader.Load(stream);
         input=Get<TextBox>("Input");
+        InitMotion();
         Btn("Dismiss").Click+=(s,e)=>End(active);
         Btn("Settings").Click+=(s,e)=>Options();
         Btn("Next").Click+=(s,e)=>Cycle();
@@ -172,8 +172,12 @@ internal sealed partial class App {
     }
     void Demo() {
         if(locked)return;
-        if(sessions.TryGetValue(DemoKey,out var existing)) {existing.Touch();Select(existing);return;}
-        Receive(new Row{Name="弥生",Preview="我到天台了。你那边能看到今晚的流星雨吗？"},true);
+        if(sessions.TryGetValue(DemoKey,out var existing)) {
+            existing.Touch();Select(existing);
+            if(!existing.Keep && SystemParameters.ClientAreaAnimation)StartMotion(true);
+            return;
+        }
+        Receive(new Row{Name="弥生",Preview="我到天台了。\n你那边能看到今晚的流星雨吗？"},true);
     }
     void Receive(Row row,bool demo=false) {
         if(!demo && active?.Demo==true && !active.Keep) End(active);
@@ -181,7 +185,7 @@ internal sealed partial class App {
         row.Element=null;
         s.Row=row;
         s.Add(row.Preview);
-        if(active==null||s==active||demo||(!active.Keep&&!input.IsKeyboardFocused&&!window.IsMouseOver)) Select(s);
+        if(active==null||s==active||demo||(!active.Keep&&!input.IsKeyboardFocused&&!window.IsMouseOver)) Select(s,true);
         else {s.New=true;Tabs();}
     }
     void Cycle(){
@@ -199,6 +203,7 @@ internal sealed partial class App {
     }
     void Clear(){sessions.Clear();active=null;window.Hide();ResetPanel();}
     void ResetPanel() {
+        StopMotion();
         input.Clear();Get<StackPanel>("Feed").Children.Clear();
         Text("Contact").Text="";Text("Contact").ToolTip=null;Text("Notice").Text="";
     }
@@ -207,8 +212,12 @@ internal sealed partial class App {
         b.Visibility=sessions.Count>1?Visibility.Visible:Visibility.Collapsed;
         b.Content=(sessions.Values.Any(x=>x.New)?"● ":"")+sessions.Count+" 个会话  ›";
     }
-    void Select(Session s) {
+    void Select(Session s,bool incoming=false) {
         if(locked||s==null)return;
+        bool opening=!window.IsVisible;
+        bool animate=SystemParameters.ClientAreaAnimation && (opening||incoming);
+        bool continuing=openingMotion && incoming && active==s;
+        if(!continuing)StopMotion();
         bool switched=active!=s;
         active=s;s.New=false;
         rendering=true;
@@ -231,22 +240,22 @@ internal sealed partial class App {
             bool me=line.Item2;
             var accent=Color(me?"#FF6778":"#57F2FF");
             var txt=new TextBlock{Text=line.Item1,TextWrapping=TextWrapping.Wrap,FontSize=16,
-                LineHeight=25,Foreground=Color(me?"#FFB1B8":"#93FAFF")};
+                LineHeight=25,LineStackingStrategy=LineStackingStrategy.BlockLineHeight,Foreground=Color(me?"#FFB1B8":"#93FAFF")};
             feed.Children.Add(new Border{Child=txt,BorderThickness=new Thickness(me?0:2,0,me?2:0,0),
                 BorderBrush=accent,Padding=new Thickness(12,7,12,8),Background=Color(me?"#22FF5362":"#1149F8FF"),
                 Margin=new Thickness(me?34:0,0,me?0:16,7),HorizontalAlignment=me?HorizontalAlignment.Right:HorizontalAlignment.Left});
         }
         Get<ScrollViewer>("Scroll").ScrollToEnd();
         rendering=false;
-        if(!window.IsVisible) {
+        if(opening) {
+            if(animate)Get<Grid>("Surface").Opacity=0;
             Position();window.Show();
-            if(SystemParameters.ClientAreaAnimation) {
-                var slide=(TranslateTransform)Get<Grid>("Root").RenderTransform;
-                slide.BeginAnimation(TranslateTransform.XProperty,new DoubleAnimation(96,0,TimeSpan.FromMilliseconds(260)){
-                    EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}});
-                window.BeginAnimation(UIElement.OpacityProperty,new DoubleAnimation(0,1,TimeSpan.FromMilliseconds(170)));
-            }
         } else if(switched)Keyboard.ClearFocus();
+        if(animate) {
+            window.UpdateLayout();
+            if(continuing)MotionFrame(motionWatch.Elapsed.TotalMilliseconds);
+            else StartMotion(opening||s.Demo);
+        }
     }
     void Countdown(){
         if(active==null)return;
@@ -385,6 +394,26 @@ internal sealed partial class App {
         slider.Value=0;
         Verify(root.Opacity==1,"reset transparency");
         End(active);
+        Demo();
+        ApplyTransparency(15);
+        var start=new Point(window.Left,window.Top);
+        StartMotion(true);
+        MotionFrame(100);
+        Verify(surface.Opacity==0 && lights.Drawing.Children.Count>0,"lock signal before showing content");
+        MotionFrame(288);
+        Verify(surface.Clip.Bounds.Height>0 && surface.Clip.Bounds.Height<surface.ActualHeight,"open from local center");
+        var label=(TextBlock)((Border)feed.Children[0]).Child;
+        MotionFrame(685);
+        var gradient=(LinearGradientBrush)label.OpacityMask;
+        Verify(gradient.GradientStops.Count>=4 && gradient.GradientStops[0].Color.A>gradient.GradientStops[2].Color.A,"line-by-line reveal");
+        Verify(window.Left==start.X && window.Top==start.Y && root.Opacity==0.85,"preserve location and transparency");
+        StopMotion();
+        Verify(surface.Clip==null && surface.Opacity==1 && label.OpacityMask==null && lights.Drawing.Children.Count==0,"clean interruption");
+        StartMotion(false);
+        MotionFrame(110);
+        Verify(surface.Clip==null && lights.Drawing.Children.Count==0 && label.OpacityMask!=null,"follow-up without lock signal");
+        End(active);
+        Verify(!motionWatch.IsRunning && !openingMotion,"stop rendering on close");
         string temp=Path.GetTempFileName();
         try {
             File.WriteAllText(temp,"37");
@@ -404,9 +433,7 @@ internal sealed partial class App {
     }
     void Render() {
         Demo();
-        window.BeginAnimation(UIElement.OpacityProperty,null);
-        window.Opacity=1;
-        ((TranslateTransform)Get<Grid>("Root").RenderTransform).BeginAnimation(TranslateTransform.XProperty,null);
+        StopMotion();
         active.Add("看得到，等我两分钟。",true);
         active.Add("好，我在霓虹灯牌旁边等你。");
         active.Draft="马上到！";Select(active);
