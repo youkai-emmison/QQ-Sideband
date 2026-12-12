@@ -1,0 +1,8 @@
+*.exe
+*.pdb
+*.user
+*.log
+*.local
+bin/
+obj/
+.vs/
