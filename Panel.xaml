@@ -30,7 +30,7 @@
   <Path Data="M0,48 L0,13 13,0 133,0 140,6 188,6" Stroke="{StaticResource Coral}" StrokeThickness="2" VerticalAlignment="Top" HorizontalAlignment="Left"/>
   <Path Data="M0,0 H152 M157,0 H164 M169,0 H176 M181,0 H188" Stroke="#ADFF5362" StrokeThickness="2" VerticalAlignment="Top" HorizontalAlignment="Right"/>
   <StackPanel Margin="19,12,17,15">
-   <Grid Height="32" x:Name="Header">
+   <Grid Height="32" x:Name="Header" Background="Transparent" Cursor="SizeAll">
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
      <Path Stroke="{StaticResource Coral}" StrokeThickness="1.7" Data="M1,1 H21 V14 H9 L4,18 V14 H1 Z M2,2 L11,9 20,2" VerticalAlignment="Center"/>
      <TextBlock x:Name="Caption" Text="QQ  新消息" Foreground="{StaticResource Coral}" FontSize="15" FontWeight="Bold" Margin="10,0,0,1"/>
@@ -38,7 +38,7 @@
     </StackPanel>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
      <Button x:Name="Next" Padding="6,2" Margin="0,0,4,0" FontSize="12" ToolTip="切换本轮会话" Visibility="Collapsed"/>
-     <Button x:Name="Settings" Width="31" ToolTip="会话筛选和监听状态">
+     <Button x:Name="Settings" Width="31" ToolTip="透明度、位置与会话设置">
       <Path Stroke="#9ABCC8" StrokeThickness="1.5" Data="M0,2 H5 M9,2 H16 M0,8 H10 M14,8 H16 M0,14 H3 M7,14 H16 M5,0 H9 V4 H5 Z M10,6 H14 V10 H10 Z M3,12 H7 V16 H3 Z"/>
      </Button>
      <Button x:Name="Dismiss" Width="30" ToolTip="结束本轮交流并清空">
@@ -47,7 +47,7 @@
     </StackPanel>
    </Grid>
    <Border Background="#605B455C" Height="1" Margin="0,6,0,15"/>
-   <Grid>
+   <Grid x:Name="Identity" Background="Transparent" Cursor="SizeAll" ToolTip="按住拖动侧边栏，松开后自动记住位置">
     <Grid Width="54" Height="54" HorizontalAlignment="Left" Background="#231BE4FA">
      <Path Stroke="#A755FBFF" StrokeThickness="1.6" Data="M0,11 V0 H11 M43,0 H54 V11 M54,43 V54 H43 M11,54 H0 V43"/>
      <Path Stroke="#3029C7DD" Data="M0,14 H54 M0,27 H54 M0,40 H54 M14,0 V54 M27,0 V54 M40,0 V54"/>

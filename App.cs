@@ -34,9 +34,12 @@ internal sealed class Session {
     public bool Expired => !Keep && Left<=0;
 }
 
-internal sealed class App {
+internal sealed partial class App {
     const string DemoKey="0/弥生";
     static readonly string Config=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"QQ-Sideband","include.txt");
+    static readonly string TransparencyFile=Path.Combine(Path.GetDirectoryName(Config),"transparency.txt");
+    const int MaxTransparency=90;
+    int savedTransparency;
     readonly Dictionary<string,Session> sessions=new Dictionary<string,Session>();
     readonly Changes changes=new Changes();
     HashSet<string> names=new HashSet<string>();
@@ -98,20 +101,21 @@ internal sealed class App {
             Countdown();
         };
         window.SizeChanged+=(s,e)=>Position();
-    }
-    void Position() {
-        var a=SystemParameters.WorkArea;
-        window.Left=a.Right-432;
-        window.Top=a.Top+Math.Max(4,Math.Min(a.Height*0.21,a.Height-window.ActualHeight-16));
+        Get<Grid>("Header").MouseLeftButtonDown+=DragPanel;
+        Get<Grid>("Identity").MouseLeftButtonDown+=DragPanel;
     }
     void Start(EventWaitHandle wake) {
+        anchor=ReadPosition(PositionFile);
+        SystemEvents.DisplaySettingsChanged+=(s,e)=>window.Dispatcher.BeginInvoke(new Action(Position));
+        savedTransparency=ReadTransparency(TransparencyFile);
+        ApplyTransparency(savedTransparency);
         try {if(File.Exists(Config)) names=Parse(File.ReadAllText(Config));}
         catch { MessageBox.Show("无法读取会话筛选配置，请检查文件权限。");Application.Current.Shutdown();return; }
         var menu=new Forms.ContextMenuStrip();
         var status=menu.Items.Add(state);status.Enabled=false;
         menu.Opening+=(s,e)=>status.Text=state;
         menu.Items.Add("预览侧边窗",null,(s,e)=>Demo());
-        menu.Items.Add("会话筛选和状态",null,(s,e)=>Options());
+        menu.Items.Add("侧边栏设置",null,(s,e)=>Options());
         var pause=menu.Items.Add("暂停监听") as Forms.ToolStripMenuItem;
         pause.CheckOnClick=true;
         pause.CheckedChanged+=(s,e)=>{
@@ -262,21 +266,69 @@ internal sealed class App {
         s.Touch();if(s==active)Select(s);
     }
     static HashSet<string> Parse(string text) => new HashSet<string>(text.Split('\n').Select(x=>x.Trim()).Where(x=>x!=""),StringComparer.Ordinal);
+    static int ReadTransparency(string path) {
+        try {
+            if(File.Exists(path) && int.TryParse(File.ReadAllText(path),out int n) &&
+                n>=0 && n<=MaxTransparency) return n;
+        } catch(IOException) { }
+          catch(UnauthorizedAccessException) { }
+        return 0;
+    }
+    void ApplyTransparency(int value) {
+        // The entrance animation runs on Window.Opacity. Keep the user's opacity
+        // on the content root so the two effects compose, including on re-open.
+        Get<Grid>("Root").Opacity=1.0-value/100.0;
+    }
+    Slider AddTransparency(StackPanel panel) {
+        var heading=new Grid();
+        heading.Children.Add(new TextBlock{Text="侧边栏透明度",FontSize=16,FontWeight=FontWeights.Bold});
+        var percent=new TextBlock{Text=savedTransparency+"%",Foreground=Color("#60FAFF"),
+            FontFamily=new FontFamily("Consolas"),FontSize=18,HorizontalAlignment=HorizontalAlignment.Right};
+        heading.Children.Add(percent);
+        panel.Children.Add(heading);
+        var slider=new Slider{Minimum=0,Maximum=MaxTransparency,Value=savedTransparency,TickFrequency=1,
+            SmallChange=1,LargeChange=10,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,
+            Margin=new Thickness(0,10,0,4),Height=24,VerticalAlignment=VerticalAlignment.Center};
+        System.Windows.Automation.AutomationProperties.SetName(slider,"侧边栏透明度");
+        slider.ValueChanged+=(s,e)=>{
+            int level=(int)Math.Round(e.NewValue);
+            percent.Text=level+"%";
+            ApplyTransparency(level);
+            if(active==null)Demo();
+            if(active?.Demo==true)active.Touch();
+        };
+        panel.Children.Add(slider);
+        var ends=new Grid{Margin=new Thickness(0,0,0,18)};
+        ends.Children.Add(new TextBlock{Text="0% · 原始效果",Foreground=Color("#A2C2CE")});
+        ends.Children.Add(new TextBlock{Text=MaxTransparency+"% · 更透明",HorizontalAlignment=HorizontalAlignment.Right,Foreground=Color("#A2C2CE")});
+        panel.Children.Add(ends);
+        return slider;
+    }
     void Options(){
         if(options!=null){options.Activate();return;}
         var panel=new StackPanel{Margin=new Thickness(24)};
-        options=new Window{Title="Sideband   /   会话设置",Width=424,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,
+        options=new Window{Title="Sideband   /   侧边栏设置",Width=424,SizeToContent=SizeToContent.Height,ResizeMode=ResizeMode.NoResize,
             WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Color("#0B1621"),Foreground=Color("#D0F7FD"),
-            Topmost=true,FontFamily=new FontFamily("Microsoft YaHei UI"),Content=panel};
+            Topmost=true,FontFamily=new FontFamily("Microsoft YaHei UI"),MaxHeight=SystemParameters.WorkArea.Height-12,
+            Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
         stateLabel=new TextBlock{Text=state,FontSize=17,Foreground=Color("#60FAFF")};
         panel.Children.Add(stateLabel);
         panel.Children.Add(new TextBlock{Text="保持原版 QQ 消息列表可见。只读取列表中新出现的未读预览，退出到托盘后可能无法接收。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,10,0,18)});
+        var slider=AddTransparency(panel);
+        var placement=new DockPanel{Margin=new Thickness(0,0,0,18)};
+        var reset=new Button{Content="恢复默认位置",Padding=new Thickness(10,6,10,6),
+            Background=Color("#173842"),Foreground=Color("#60FAFF"),BorderThickness=new Thickness(0),Cursor=Cursors.Hand};
+        reset.Click+=(a,b)=>{RememberPosition(null);if(active==null)Demo();};
+        DockPanel.SetDock(reset,Dock.Right);
+        placement.Children.Add(reset);
+        placement.Children.Add(new TextBlock{Text="拖动标题或头像，松开自动保存",VerticalAlignment=VerticalAlignment.Center});
+        panel.Children.Add(placement);
         panel.Children.Add(new TextBlock{Text="显示哪些会话",FontSize=16,FontWeight=FontWeights.Bold});
         panel.Children.Add(new TextBlock{Text="留空接收全部。指定时，每行填一个好友备注或群聊名称，须与 QQ 列表完全一致。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,8,0,10)});
         var box=new TextBox{Text=string.Join(Environment.NewLine,names),AcceptsReturn=true,Height=145,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             Padding=new Thickness(10),Background=Color("#112B36"),Foreground=Brushes.White,CaretBrush=Brushes.Cyan,FontSize=14,BorderBrush=Color("#3C7780")};
         panel.Children.Add(box);
-        panel.Children.Add(new TextBlock{Text="仅在本机保存上面的名单。侧边窗关闭或闲置 60 秒会清空本轮消息，有草稿时暂停计时。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,10,0,16)});
+        panel.Children.Add(new TextBlock{Text="设置仅保存在本机。侧边窗关闭或闲置 60 秒会清空本轮消息，有草稿时暂停计时。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,10,0,16)});
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Right};
         var demo=new Button{Content="模拟来信",Width=98,Height=35,Background=Color("#173842"),Foreground=Brushes.White,BorderThickness=new Thickness(0)};
         demo.Click+=(a,b)=>Demo();
@@ -285,14 +337,17 @@ internal sealed class App {
             try {
                 var next=Parse(box.Text);
                 Directory.CreateDirectory(Path.GetDirectoryName(Config));
-                File.WriteAllLines(Config,next);
+                int level=(int)Math.Round(slider.Value);
+                if(!names.SetEquals(next))File.WriteAllLines(Config,next);
+                if(level!=savedTransparency)File.WriteAllText(TransparencyFile,level.ToString());
+                savedTransparency=level;
                 names=next;
                 foreach(var s in sessions.Values.Where(x=>!x.Demo&&names.Count>0&&!names.Contains(x.Row.Name)).ToList())End(s);
                 options.Close();
             }catch{MessageBox.Show("无法保存设置，请检查文件权限。");}
         };
         buttons.Children.Add(demo);buttons.Children.Add(save);panel.Children.Add(buttons);
-        options.Closed+=(a,b)=>{options=null;stateLabel=null;};options.Show();options.Activate();
+        options.Closed+=(a,b)=>{ApplyTransparency(savedTransparency);options=null;stateLabel=null;};options.Show();options.Activate();
     }
     void CheckUI(){
         void Verify(bool condition,string label){
@@ -316,6 +371,36 @@ internal sealed class App {
         Verify(active.Lines.Count==1 && input.Text=="","fresh exchange");
         Verify(Parse("A\n B \nA").SetEquals(new[]{"A","B"}) && Parse("").Count==0,"filters");
         End(active);
+        var slider=AddTransparency(new StackPanel());
+        var root=Get<Grid>("Root");
+        Verify(root.Opacity==1 && slider.Value==0,"original style by default");
+        slider.Value=35;
+        Verify(active.Demo && window.IsVisible && root.Opacity==0.65,"live preview on entire panel");
+        input.Text="keep this";
+        slider.Value=90;
+        Verify(Math.Abs(root.Opacity-0.1)<0.001 && input.Text=="keep this","preserve draft while adjusting");
+        End(active);
+        Demo();
+        Verify(Math.Abs(root.Opacity-0.1)<0.001,"opacity survives next entrance");
+        slider.Value=0;
+        Verify(root.Opacity==1,"reset transparency");
+        End(active);
+        string temp=Path.GetTempFileName();
+        try {
+            File.WriteAllText(temp,"37");
+            Verify(ReadTransparency(temp)==37,"read saved transparency");
+            File.WriteAllText(temp,"101");
+            Verify(ReadTransparency(temp)==0,"ignore invalid transparency");
+            var custom=new Point(-420,152);
+            WritePosition(temp,custom);
+            Verify(ReadPosition(temp)==custom,"save and reload position on left monitor");
+            WritePosition(temp,null);
+            Verify(ReadPosition(temp)==null,"reset position");
+            var bounds=new Rect(-1200,0,1200,800);
+            Verify(Fit(custom,bounds,408,300)==custom,"preserve placement");
+            Verify(Fit(new Point(-200,730),bounds,408,300)==new Point(-408,500),"keep growing panel on screen");
+            Verify(Fit(new Point(-3500,-90),bounds,408,300)==new Point(-1200,0),"recover offscreen placement");
+        } finally {File.Delete(temp);}
     }
     void Render() {
         Demo();
