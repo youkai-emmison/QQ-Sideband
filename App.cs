@@ -39,6 +39,7 @@ internal sealed partial class App {
     static readonly string TransparencyFile=Path.Combine(Path.GetDirectoryName(Config),"transparency.txt");
     const int MaxTransparency=90;
     int savedTransparency;
+    Brush backdropFill;
     readonly Dictionary<string,Session> sessions=new Dictionary<string,Session>();
     readonly Changes changes=new Changes();
     HashSet<string> names=new HashSet<string>();
@@ -79,6 +80,9 @@ internal sealed partial class App {
         using(var stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("Panel.xaml"))
             window=(Window)XamlReader.Load(stream);
         input=Get<TextBox>("Input");
+        var backdrop=Get<System.Windows.Shapes.Path>("Backdrop");
+        backdropFill=backdrop.Fill.Clone();
+        backdrop.Fill=backdropFill;
         InitMotion();
         Btn("Dismiss").Click+=(s,e)=>End(active);
         Btn("Settings").Click+=(s,e)=>Options();
@@ -242,7 +246,7 @@ internal sealed partial class App {
             var txt=new TextBlock{Text=line.Item1,TextWrapping=TextWrapping.Wrap,FontSize=16,
                 LineHeight=25,LineStackingStrategy=LineStackingStrategy.BlockLineHeight,Foreground=Color(me?"#FFB1B8":"#93FAFF")};
             feed.Children.Add(new Border{Child=txt,BorderThickness=new Thickness(me?0:2,0,me?2:0,0),
-                BorderBrush=accent,Padding=new Thickness(12,7,12,8),Background=Color(me?"#22FF5362":"#1149F8FF"),
+                BorderBrush=accent,Padding=new Thickness(12,7,12,8),Background=Color(me?"#291C29":"#0D222E"),
                 Margin=new Thickness(me?34:0,0,me?0:16,7),HorizontalAlignment=me?HorizontalAlignment.Right:HorizontalAlignment.Left});
         }
         Get<ScrollViewer>("Scroll").ScrollToEnd();
@@ -284,13 +288,12 @@ internal sealed partial class App {
         return 0;
     }
     void ApplyTransparency(int value) {
-        // The entrance animation runs on Window.Opacity. Keep the user's opacity
-        // on the content root so the two effects compose, including on re-open.
-        Get<Grid>("Root").Opacity=1.0-value/100.0;
+        // Keep the outline, controls and animated overlay independent of the backdrop.
+        backdropFill.Opacity=1.0-value/100.0;
     }
     Slider AddTransparency(StackPanel panel) {
         var heading=new Grid();
-        heading.Children.Add(new TextBlock{Text="侧边栏透明度",FontSize=16,FontWeight=FontWeights.Bold});
+        heading.Children.Add(new TextBlock{Text="背景透明度",FontSize=16,FontWeight=FontWeights.Bold});
         var percent=new TextBlock{Text=savedTransparency+"%",Foreground=Color("#60FAFF"),
             FontFamily=new FontFamily("Consolas"),FontSize=18,HorizontalAlignment=HorizontalAlignment.Right};
         heading.Children.Add(percent);
@@ -298,7 +301,7 @@ internal sealed partial class App {
         var slider=new Slider{Minimum=0,Maximum=MaxTransparency,Value=savedTransparency,TickFrequency=1,
             SmallChange=1,LargeChange=10,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,
             Margin=new Thickness(0,10,0,4),Height=24,VerticalAlignment=VerticalAlignment.Center};
-        System.Windows.Automation.AutomationProperties.SetName(slider,"侧边栏透明度");
+        System.Windows.Automation.AutomationProperties.SetName(slider,"背景透明度");
         slider.ValueChanged+=(s,e)=>{
             int level=(int)Math.Round(e.NewValue);
             percent.Text=level+"%";
@@ -382,17 +385,19 @@ internal sealed partial class App {
         End(active);
         var slider=AddTransparency(new StackPanel());
         var root=Get<Grid>("Root");
-        Verify(root.Opacity==1 && slider.Value==0,"original style by default");
+        Verify(backdropFill.Opacity==1 && slider.Value==0,"original style by default");
         slider.Value=35;
-        Verify(active.Demo && window.IsVisible && root.Opacity==0.65,"live preview on entire panel");
+        Verify(active.Demo && window.IsVisible && backdropFill.Opacity==0.65 && root.Opacity==1,"live preview on backdrop only");
+        StopMotion();
+        CheckBackdrop(Verify);
         input.Text="keep this";
         slider.Value=90;
-        Verify(Math.Abs(root.Opacity-0.1)<0.001 && input.Text=="keep this","preserve draft while adjusting");
+        Verify(Math.Abs(backdropFill.Opacity-0.1)<0.001 && input.Text=="keep this","preserve draft while adjusting");
         End(active);
         Demo();
-        Verify(Math.Abs(root.Opacity-0.1)<0.001,"opacity survives next entrance");
+        Verify(Math.Abs(backdropFill.Opacity-0.1)<0.001,"opacity survives next entrance");
         slider.Value=0;
-        Verify(root.Opacity==1,"reset transparency");
+        Verify(backdropFill.Opacity==1,"reset transparency");
         End(active);
         Demo();
         ApplyTransparency(15);
@@ -406,7 +411,7 @@ internal sealed partial class App {
         MotionFrame(685);
         var gradient=(LinearGradientBrush)label.OpacityMask;
         Verify(gradient.GradientStops.Count>=4 && gradient.GradientStops[0].Color.A>gradient.GradientStops[2].Color.A,"line-by-line reveal");
-        Verify(window.Left==start.X && window.Top==start.Y && root.Opacity==0.85,"preserve location and transparency");
+        Verify(window.Left==start.X && window.Top==start.Y && backdropFill.Opacity==0.85 && root.Opacity==1,"preserve location and transparency");
         StopMotion();
         Verify(surface.Clip==null && surface.Opacity==1 && label.OpacityMask==null && lights.Drawing.Children.Count==0,"clean interruption");
         StartMotion(false);

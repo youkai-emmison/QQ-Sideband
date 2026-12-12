@@ -22,7 +22,7 @@
  </Window.Resources>
  <Grid x:Name="Root" Margin="4,4,4,6">
   <Grid x:Name="Surface">
-  <Canvas><Path Width="400" Height="{Binding ActualHeight, ElementName=Root}" Data="M 0,13 L 13,0 400,0 400,282 383,299 0,299 Z" Stretch="Fill" Stroke="#995C5061">
+  <Canvas><Path x:Name="Backdrop" Width="400" Height="{Binding ActualHeight, ElementName=Root}" Data="M 0,13 L 13,0 400,0 400,282 383,299 0,299 Z" Stretch="Fill" Stroke="#995C5061">
    <Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0.65,1">
     <GradientStop Color="#FA251421" Offset="0"/><GradientStop Color="#F6081320" Offset="0.53"/><GradientStop Color="#F607171F" Offset="1"/>
    </LinearGradientBrush></Path.Fill>
@@ -38,7 +38,7 @@
     </StackPanel>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
      <Button x:Name="Next" Padding="6,2" Margin="0,0,4,0" FontSize="12" ToolTip="切换本轮会话" Visibility="Collapsed"/>
-     <Button x:Name="Settings" Width="31" ToolTip="透明度、位置与会话设置">
+     <Button x:Name="Settings" Width="31" ToolTip="背景透明度、位置与会话设置">
       <Path Stroke="#9ABCC8" StrokeThickness="1.5" Data="M0,2 H5 M9,2 H16 M0,8 H10 M14,8 H16 M0,14 H3 M7,14 H16 M5,0 H9 V4 H5 Z M10,6 H14 V10 H10 Z M3,12 H7 V16 H3 Z"/>
      </Button>
      <Button x:Name="Dismiss" Width="30" ToolTip="结束本轮交流并清空">
@@ -48,7 +48,7 @@
    </Grid>
    <Border Background="#605B455C" Height="1" Margin="0,6,0,15"/>
    <Grid x:Name="Identity" Background="Transparent" Cursor="SizeAll" ToolTip="按住拖动侧边栏，松开后自动记住位置">
-    <Grid Width="54" Height="54" HorizontalAlignment="Left" Background="#231BE4FA">
+    <Grid x:Name="Avatar" Width="54" Height="54" HorizontalAlignment="Left" Background="#142F40">
      <Path Stroke="#A755FBFF" StrokeThickness="1.6" Data="M0,11 V0 H11 M43,0 H54 V11 M54,43 V54 H43 M11,54 H0 V43"/>
      <Path Stroke="#3029C7DD" Data="M0,14 H54 M0,27 H54 M0,40 H54 M14,0 V54 M27,0 V54 M40,0 V54"/>
      <Path Stroke="{StaticResource Aqua}" StrokeThickness="1.9" Fill="#092230" Data="M10,32 L13,11 23,18 H31 L41,11 44,32 33,42 H21 Z M14,15 L19,22 M40,15 L35,22 M23,34 L27,37 31,34"/>
@@ -71,11 +71,12 @@
    </ScrollViewer>
    <TextBlock x:Name="Notice" FontSize="13" Foreground="#FF959A" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
    <Grid x:Name="Composer" Height="44" Margin="0,2,0,0">
-    <Grid Margin="0,0,87,0" Background="#BC112B36">
+    <Grid x:Name="InputPlate" Margin="0,0,87,0" Background="#0F2630">
      <Border BorderThickness="0,0,0,1" BorderBrush="#8A56E5F8"/>
      <TextBlock x:Name="Hint" IsHitTestVisible="False" Text="输入回复…" FontSize="14" Foreground="#88B3C0" Margin="12,0" VerticalAlignment="Center"/>
      <TextBox x:Name="Input" MaxLength="500" Padding="10,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" Foreground="#DCFAFF" CaretBrush="Cyan" FontSize="15" IsUndoEnabled="False"/>
     </Grid>
+    <Path Data="M0,0 H80 V34 L70,44 H0 Z" Fill="#081620" HorizontalAlignment="Right" IsHitTestVisible="False"/>
     <Button x:Name="Send" Width="80" HorizontalAlignment="Right" ToolTip="发送  Ctrl + Enter">
      <Grid Width="80" Height="44">
       <Path Data="M0,0 H80 V34 L70,44 H0 Z" Fill="{StaticResource Aqua}"/>
