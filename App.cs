@@ -126,7 +126,9 @@ internal sealed partial class App {
         Btn("Settings").Click+=(s,e)=>Options();
         Btn("Next").Click+=(s,e)=>Cycle();
         var scroll=Get<ScrollViewer>("Scroll");
-        scroll.ScrollChanged+=(s,e)=>UpdateScrollNav();
+        scroll.ScrollChanged+=(s,e)=>{UpdateScrollNav();ClipBackdrop();};
+        surface.SizeChanged+=(s,e)=>ClipBackdrop();
+        input.IsKeyboardFocusedChanged+=(s,e)=>UpdateHint();
         Btn("Earlier").Click+=(s,e)=>scroll.PageUp();
         Btn("Later").Click+=(s,e)=>scroll.PageDown();
         Btn("Send").Click+=async(s,e)=>{input.Focus();await Send();};
@@ -329,7 +331,7 @@ internal sealed partial class App {
         input.ToolTip=s.Demo?"本地演示，不发送真实消息":"回复 "+s.Row.Name+" · "+peer;
         Text("Notice").Text=s.Error;
         Text("Notice").Visibility=s.Error==""?Visibility.Collapsed:Visibility.Visible;
-        Text("SendLabel").Text=s.Busy?"核对中":"发送";
+        Text("SendLabel").Text=s.Busy?"核对中":"SEND";
         Btn("Dismiss").IsEnabled=Btn("Next").IsEnabled=!s.Busy;
         input.IsReadOnly=s.Busy;
         if(input.Text!=s.Draft){input.Text=s.Draft;input.CaretIndex=input.Text.Length;}

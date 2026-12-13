@@ -28,7 +28,7 @@ internal sealed partial class App {
             var g=new DrawingGroup();
             var edge=Color(mine?"#75FF93":"#FF6359");
             using(var dc=g.Open()) {
-                var fill=new LinearGradientBrush{StartPoint=new Point(),EndPoint=new Point(0.95,1)};
+                var fill=new LinearGradientBrush{StartPoint=new Point(),EndPoint=new Point(0.95,1),Opacity=.56};
                 fill.GradientStops.Add(new GradientStop(((SolidColorBrush)Color(mine?"#0A8B49":"#B62620")).Color,0));
                 fill.GradientStops.Add(new GradientStop(((SolidColorBrush)Color(mine?"#023925":"#460913")).Color,.6));
                 fill.GradientStops.Add(new GradientStop(((SolidColorBrush)Color(mine?"#127439":"#9E151B")).Color,1));
@@ -71,7 +71,7 @@ internal sealed partial class App {
             var tag=new DockPanel{Height=31,LastChildFill=true,Background=Brushes.Transparent,Cursor=Cursors.SizeAll};
             tag.MouseLeftButtonDown+=drag;
             var ink=Color(me?"#FFB754":"#61FAF6");
-            Sender=new TextBlock{Text=me?"我":name,ToolTip=me?null:name,Foreground=ink,
+            Sender=new TextBlock{Text=me?"ME":name,ToolTip=me?null:name,Foreground=ink,
                 FontFamily=new FontFamily("Bahnschrift, Microsoft YaHei UI"),FontSize=22,
                 FontWeight=FontWeights.Medium,TextTrimming=TextTrimming.CharacterEllipsis,
                 VerticalAlignment=VerticalAlignment.Center,TextAlignment=me?TextAlignment.Right:TextAlignment.Left};
@@ -95,6 +95,8 @@ internal sealed partial class App {
         }
     }
     void SyncFeed(Session session,bool switched) {
+        surface.LayoutUpdated-=FeedArranged;
+        surface.LayoutUpdated+=FeedArranged;
         if(switched)feed.Children.Clear();
         // At the 30-line limit only the oldest row needs to leave the visual tree.
         if(feed.Children.Count>0 && session.Lines.Count>0 &&
@@ -103,10 +105,33 @@ internal sealed partial class App {
             feed.Children.Add(new FloatingRow(session.Lines[i],session.Row.Name,DragPanel,
                 session.Lines[i].Mine?replyMotion:messageMotion));
     }
+    void FeedArranged(object sender,EventArgs e) {
+        surface.LayoutUpdated-=FeedArranged;
+        ClipBackdrop();
+    }
+    // Keep the dimming gradient out of translucent controls, including partially
+    // visible tiles. Its slider should only affect the surrounding desktop.
+    void ClipBackdrop() {
+        if(!window.IsVisible || closingMotion || surface.ActualWidth<=0 || surface.ActualHeight<=0)return;
+        var clip=new GeometryGroup{FillRule=FillRule.EvenOdd};
+        clip.Children.Add(new RectangleGeometry(new Rect(surface.RenderSize)));
+        Rect Bounds(FrameworkElement item)=>new Rect(item.TranslatePoint(new Point(),surface),item.RenderSize);
+        clip.Children.Add(new RectangleGeometry(Bounds(Get<Grid>("InputPlate"))));
+        clip.Children.Add(new RectangleGeometry(Bounds(Btn("Send"))));
+        var viewport=Bounds(Get<ScrollViewer>("Scroll"));
+        foreach(FloatingRow row in feed.Children) {
+            var bounds=Bounds(row.Signal);
+            bounds.Intersect(viewport);
+            if(!bounds.IsEmpty)clip.Children.Add(new RectangleGeometry(bounds));
+        }
+        clip.Freeze();
+        Get<System.Windows.Shapes.Path>("Backdrop").Clip=clip;
+    }
     FloatingRow MessageAt(int index)=>(FloatingRow)feed.Children[index];
     void UpdateHint() {
-        Get<StackPanel>("Hint").Visibility=Text("EnterHint").Visibility=
-            input.Text.Length==0?Visibility.Visible:Visibility.Hidden;
+        bool empty=input.Text.Length==0;
+        Get<Border>("IdleMark").Visibility=empty&&!input.IsKeyboardFocused?Visibility.Visible:Visibility.Hidden;
+        Text("EnterHint").Visibility=empty?Visibility.Visible:Visibility.Hidden;
     }
 }
 }

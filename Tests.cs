@@ -116,7 +116,7 @@ internal sealed partial class App {
             var after=Pixels(clear,element,6,5,w,h);
             // WPF can round alpha at antialiased glyph edges by one byte value.
             bool stable=before.Select((v,i)=>Math.Abs(v-after[i])<=(i%4==3?1:0)).All(ok=>ok);
-            verify(stable && before[3]==255,name+" pixels stay opaque");
+            verify(stable && before[3]>100 && before[3]<250,name+" remains translucent independent of backdrop");
         }
         Fixed(MessageAt(0).Signal,"red MSG tile");
         Fixed(MessageAt(1).Signal,"green reply tile");
@@ -159,7 +159,7 @@ internal sealed partial class App {
             first.Body.TextAlignment==TextAlignment.Left && second.Body.TextAlignment==TextAlignment.Right &&
             first.Background==null && second.Background==null,"floating layout without message boxes");
         verify(first.Sender.ActualWidth<=345 && first.Body.ActualHeight>first.Body.LineHeight*4 &&
-            first.Body.ActualWidth<=320 && first.Sender.Text==s.Row.Name && second.Sender.Text=="我",
+            first.Body.ActualWidth<=320 && first.Sender.Text==s.Row.Name && second.Sender.Text=="ME",
             "long names trim and messages wrap clear of signal tiles");
         verify(first.Stamp.Text=="08:01" && second.Stamp.Text=="08:02" &&
             Text("Contact").Visibility==Visibility.Visible,"individual timestamps and reply recipient");

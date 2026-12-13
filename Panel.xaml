@@ -94,28 +94,29 @@
    <Grid x:Name="Composer" Height="45" Margin="0,5,0,0">
     <Grid x:Name="InputPlate" Margin="0,0,98,0">
      <Grid.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
-      <GradientStop Color="#05151F" Offset="0"/><GradientStop Color="#092934" Offset="1"/>
+      <GradientStop Color="#BF05151F" Offset="0"/><GradientStop Color="#A0092934" Offset="1"/>
      </LinearGradientBrush></Grid.Background>
      <Border BorderThickness="0,0,0,1" BorderBrush="#389098"/>
-     <StackPanel x:Name="Hint" Orientation="Horizontal" VerticalAlignment="Center" IsHitTestVisible="False" Margin="12,0,0,0">
-      <Border Width="2" Height="17" Background="{StaticResource Aqua}" Margin="0,0,10,0"/>
-      <TextBlock Text="输入回复…" FontSize="14" Foreground="#B5D8E2"/>
-     </StackPanel>
+     <Border x:Name="IdleMark" Width="2" Height="17" Background="{StaticResource Aqua}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"/>
      <TextBlock x:Name="EnterHint" Text="Enter ↵" Margin="0,0,12,0" FontFamily="Consolas" FontSize="13" Foreground="#94B7C5" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
      <TextBox x:Name="Input" MaxLength="500" Padding="10,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" Foreground="#DCFAFF" CaretBrush="Cyan" FontSize="15" IsUndoEnabled="False"/>
     </Grid>
-    <Button x:Name="Send" Width="90" HorizontalAlignment="Right" ToolTip="发送  Enter 或 Ctrl + Enter" Opacity="1">
+    <Button x:Name="Send" Width="90" HorizontalAlignment="Right" ToolTip="SEND  Enter 或 Ctrl + Enter" Opacity="1" Background="Transparent">
      <Grid Width="90" Height="45">
       <Path Data="M0.5 .5H89.5V34L79 44.5H.5Z" StrokeThickness="1">
        <Path.Style><Style TargetType="Path">
-        <Setter Property="Fill" Value="#166159"/><Setter Property="Stroke" Value="#68FFD1"/>
-        <Style.Triggers><Trigger Property="IsEnabled" Value="False">
-         <Setter Property="Fill" Value="#113D3B"/><Setter Property="Stroke" Value="#488D80"/>
+        <Setter Property="Fill" Value="#B5166159"/><Setter Property="Stroke" Value="#68FFD1"/>
+        <Style.Triggers>
+        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+         <Setter Property="Fill" Value="#CD227E70"/>
+        </DataTrigger>
+        <Trigger Property="IsEnabled" Value="False">
+         <Setter Property="Fill" Value="#A0113D3B"/><Setter Property="Stroke" Value="#488D80"/>
         </Trigger></Style.Triggers>
        </Style></Path.Style>
       </Path>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-       <TextBlock x:Name="SendLabel" FontSize="14" FontWeight="Bold" Foreground="#ADFFDE" Text="发送"/>
+       <TextBlock x:Name="SendLabel" FontFamily="Bahnschrift, Microsoft YaHei UI" FontSize="15" FontWeight="Bold" Foreground="#ADFFDE" Text="SEND" Effect="{StaticResource Contrast}"/>
        <Path Margin="7,0,0,0" VerticalAlignment="Center" Stroke="#93FFD1" StrokeThickness="1.5" Data="M0 7H15 M8 0L15 7 8 14"/>
       </StackPanel>
      </Grid>
