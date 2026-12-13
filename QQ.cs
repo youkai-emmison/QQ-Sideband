@@ -1,6 +1,6 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
+using Microsoft.Win32.SafeHandles;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -58,20 +58,46 @@ internal static partial class QQ {
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc,IntPtr data);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out int pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window,System.Text.StringBuilder text,int size);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr window);
+    [DllImport("kernel32.dll")] static extern SafeProcessHandle OpenProcess(uint access,bool inherit,int pid);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    static extern bool QueryFullProcessImageName(SafeProcessHandle process,uint flags,System.Text.StringBuilder path,ref int size);
+    static bool IsQQ(int pid) {
+        const uint QueryLimitedInformation=0x1000;
+        using(var process=OpenProcess(QueryLimitedInformation,false,pid)) {
+            if(process.IsInvalid)return false;
+            var path=new System.Text.StringBuilder(1024);
+            int size=path.Capacity;
+            return QueryFullProcessImageName(process,0,path,ref size) &&
+                string.Equals(System.IO.Path.GetFileName(path.ToString()),"QQ.exe",StringComparison.OrdinalIgnoreCase);
+        }
+    }
     public static List<IntPtr> Windows() {
-        var ids=new HashSet<int>();
-        foreach(var p in Process.GetProcessesByName("QQ")) using(p) ids.Add(p.Id);
+        // Avoid building a managed snapshot of every process and thread on each poll.
+        // Verify executable names for exact title matches only, never cache across polls.
         var found=new List<IntPtr>();
-        if(ids.Count==0)return found;
-        var title=new System.Text.StringBuilder(128);
+        var title=new System.Text.StringBuilder(4);
+        var checkedIds=new Dictionary<int,bool>();
         EnumWindows((h,d)=>{
+            if(GetWindowTextLength(h)!=2 || GetWindowText(h,title,4)!=2 || title[0]!='Q' || title[1]!='Q')return true;
             GetWindowThreadProcessId(h,out int pid);
-            if(ids.Contains(pid) && GetWindowText(h,title,128)==2 && title.ToString()=="QQ")found.Add(h);
+            if(!checkedIds.TryGetValue(pid,out var matched))checkedIds[pid]=matched=IsQQ(pid);
+            if(matched)found.Add(h);
             return true;
         },IntPtr.Zero);
         return found;
     }
-    static bool Has(E el,string name) => el.Cached.ClassName.Split(' ').Contains(name);
+    static bool Has(E el,string name) {
+        string classes=el.Cached.ClassName;
+        for(int start=0;start<classes.Length;) {
+            int i=classes.IndexOf(name,start,StringComparison.Ordinal);
+            if(i<0)return false;
+            int end=i+name.Length;
+            if((i==0 || classes[i-1]==' ') && (end==classes.Length || classes[end]==' '))return true;
+            start=end;
+        }
+        return false;
+    }
     static CacheRequest Request(TreeScope scope) {
         var cache=new CacheRequest{TreeScope=scope};
         cache.Add(E.ClassNameProperty);
@@ -87,17 +113,25 @@ internal static partial class QQ {
             foreach(var sub in Children(child)) yield return sub;
         }
     }
-    public static List<Row> Read(IntPtr h) {
+    public static List<Row> Read(IntPtr h,bool snapshot=false) {
         var root=E.FromHandle(h);
         E pane;
-        using(Request(TreeScope.Element).Activate()) {
+        var paneCache=new CacheRequest();
+        paneCache.Add(E.ClassNameProperty);
+        using(paneCache.Activate()) {
             pane=root.FindAll(TreeScope.Descendants,new PropertyCondition(E.ControlTypeProperty,ControlType.Pane))
                 .Cast<E>().FirstOrDefault(x=>Has(x,"recent-contact-list"));
         }
         var rows=new List<Row>();
         if(pane==null) return rows;
         bool hidden=!IsWindowVisible(h) && !IsMinimized(h);
-        using(Request(TreeScope.Subtree).Activate()) {
+        // Polling needs cached properties only. Reacquire live controls for each reply.
+        var listCache=Request(TreeScope.Subtree);
+        if(snapshot) {
+            listCache.AutomationElementMode=AutomationElementMode.None;
+            listCache.Add(E.RuntimeIdProperty);
+        }
+        using(listCache.Activate()) {
             foreach(E item in pane.FindAll(TreeScope.Children,Condition.TrueCondition)) {
                 if(!Has(item,"recent-contact-item")) continue;
                 var nodes=Children(item).ToList();
@@ -110,12 +144,13 @@ internal static partial class QQ {
                     Regex.IsMatch(x.Cached.Name,@"^\d+\+?\s*条未读(消息)?$"));
                 var badge=unread?.Cached.Name??"";
                 var preview=string.Concat(parts.Skip(2));
-                if(unread!=null && Children(content).Any(x=>E.Equals(x,unread))) {
+                if(unread!=null && Children(content).Any(x=>ReferenceEquals(x,unread))) {
                     var badgeText=Children(unread).FirstOrDefault(x=>x.Cached.ControlType==ControlType.Text)?.Cached.Name;
                     if(parts.Count>3 && parts.Last()==badgeText)preview=string.Concat(parts.Skip(2).Take(parts.Count-3));
                 }
+                var id=snapshot?(int[])item.GetCachedPropertyValue(E.RuntimeIdProperty):item.GetRuntimeId();
                 rows.Add(new Row{Window=h, InTray=hidden, Name=parts[0],Time=parts[1],Preview=preview,Badge=badge,
-                    Id=string.Join(".",item.GetRuntimeId()),Element=item,Selected=Has(item,"recent-contact-item--selected"),
+                    Id=string.Join(".",id),Element=snapshot?null:item,Selected=Has(item,"recent-contact-item--selected"),
                     Muted=nodes.Any(x=>Has(x,"no-disturb-icon"))});
             }
         }

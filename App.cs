@@ -75,7 +75,18 @@ internal sealed partial class App {
     T Get<T>(string key) where T:class => (T)window.FindName(key);
     Button Btn(string name) => Get<Button>(name);
     TextBlock Text(string name) => Get<TextBlock>(name);
-    static Brush Color(string hex) => (Brush)new BrushConverter().ConvertFromString(hex);
+    static class Palette {
+        internal static readonly Dictionary<string,Brush> Brushes=new Dictionary<string,Brush>();
+    }
+    static Brush Color(string hex) {
+        // All colors are fixed theme constants, used repeatedly during animation.
+        if(!Palette.Brushes.TryGetValue(hex,out var brush)) {
+            brush=(Brush)new BrushConverter().ConvertFromString(hex);
+            brush.Freeze();
+            Palette.Brushes.Add(hex,brush);
+        }
+        return brush;
+    }
     [STAThread] static int Main(string[] args) {
         if(args.Contains("--check")) {try {return Tests.Run();} catch(Exception ex){Console.WriteLine(ex.GetType().FullName+" "+ex.Message);return 1;}}
         bool preview=args.Contains("--render")||args.Contains("--test-ui");
@@ -85,6 +96,8 @@ internal sealed partial class App {
                     using(signal)signal.Set();
                 return 0;
             }
+            // A small, mostly hidden translucent panel does not need a persistent GPU context.
+            RenderOptions.ProcessRenderMode=System.Windows.Interop.RenderMode.SoftwareOnly;
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             var hud=new App();
             hud.Init();
@@ -180,9 +193,11 @@ internal sealed partial class App {
         tick.Tick+=(s,e)=>{
             if(locked)return;
             if(wake.WaitOne(0))Options();
-            foreach(var session in sessions.Values.Where(x=>x.Expired).ToList())End(session,true);
-            Countdown();
-            if(stateLabel!=null) stateLabel.Text=state;
+            if(sessions.Count!=0) {
+                foreach(var session in sessions.Values.Where(x=>x.Expired).ToList())End(session,true);
+                Countdown();
+            }
+            if(stateLabel!=null && stateLabel.Text!=state)stateLabel.Text=state;
             if(!useBridge&&!paused&&!scanning&&!sessions.Values.Any(x=>x.Busy)&&(DateTime.UtcNow-lastScan).TotalMilliseconds>=900)Scan();
         };
         tick.Start();
@@ -201,7 +216,7 @@ internal sealed partial class App {
                 var all=new List<Row>();
                 foreach(var handle in QQ.Windows()) {
                     minimized|=QQ.IsMinimized(handle);
-                    try {all.AddRange(QQ.Read(handle));}
+                    try {all.AddRange(QQ.Read(handle,snapshot:true));}
                     catch(System.Windows.Automation.ElementNotAvailableException) { }
                 }
                 return all;
@@ -210,7 +225,8 @@ internal sealed partial class App {
             state=minimized && !rows.Any(r=>r.InTray) ? "QQ 已最小化，请恢复后点 × 收到托盘" :
                 rows.Count>0 ? (rows.Any(r=>r.InTray)?"托盘监听":"窗口监听")+$" · {rows.Count} 个会话" :
                 "未读到列表，请展开 QQ 消息页";
-            icon.Text="Sideband · "+state;
+            string tooltip="Sideband · "+state;
+            if(icon.Text!=tooltip)icon.Text=tooltip;
             foreach(var row in changes.Update(rows).AsEnumerable().Reverse())
                 if(row.Matches(names))Receive(row);
         } catch {state="QQ 界面暂不可用，正在重试";}

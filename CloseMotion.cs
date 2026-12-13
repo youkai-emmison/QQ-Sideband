@@ -43,13 +43,18 @@ internal sealed partial class App {
         if(w<=0||h<=0)return;
         var image=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
         image.Render(surface);
-        var pixels=new byte[4*w*h];
-        image.CopyPixels(pixels,4*w,0);
+        // Sample in short strips so a dismissal never creates a second panel-sized bitmap.
+        const int strip=16;
+        var pixels=new byte[4*w*strip];
         var random=new Random(71);
-        for(int y=1;y<h;y+=4)for(int x=1;x<w;x+=4){
-            int k=(y*w+x)*4;
-            if(Math.Max(pixels[k],pixels[k+2])>105 && random.Next(3)==0)
-                fragments.Add(new Point(x,y));
+        for(int top=0;top<h;top+=strip) {
+            int height=Math.Min(strip,h-top);
+            image.CopyPixels(new Int32Rect(0,top,w,height),pixels,4*w,0);
+            for(int y=1;y<height;y+=4)for(int x=1;x<w;x+=4){
+                int k=(y*w+x)*4;
+                if(Math.Max(pixels[k],pixels[k+2])>105 && random.Next(3)==0)
+                    fragments.Add(new Point(x,top+y));
+            }
         }
     }
 

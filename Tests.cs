@@ -44,6 +44,8 @@ internal sealed partial class App {
             lights.Drawing.Children.Count==0 && exitLabels.Count==0,"afterglow leaves no stale content");
     }
     void CheckBackdrop(Action<bool,string> verify) {
+        var accent=Color("#60FAFF");
+        verify(accent.IsFrozen && ReferenceEquals(accent,Color("#60FAFF")),"reuse frozen theme brushes");
         active.Add("测试回复",true);
         Select(active);
         window.UpdateLayout();
@@ -137,8 +139,10 @@ internal static class Tests {
             !friend.Matches(new HashSet<string>{"1111"}),"numeric routing separates groups and friends");
         group.Group=false;group.Account=3333;
         Assert(friend.Key!=group.Key,"separate local accounts");
-        var counts=QQ.Windows().Select(h=>QQ.Read(h).Count).ToList();
-        Console.WriteLine("QQ readable rows = "+counts.Sum());
+        var snapshots=QQ.Windows().SelectMany(h=>QQ.Read(h,snapshot:true)).ToList();
+        Assert(snapshots.All(row=>row.Element==null && !string.IsNullOrEmpty(row.Id)),
+            "polling keeps identity without live UI automation controls");
+        Console.WriteLine("QQ readable rows = "+snapshots.Count);
         return 0;
     }
 }
