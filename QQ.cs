@@ -142,6 +142,8 @@ internal static partial class QQ {
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out int pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr window,System.Text.StringBuilder text,int size);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowTextLength(IntPtr window);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    static extern int GetClassName(IntPtr window,System.Text.StringBuilder text,int size);
     [DllImport("kernel32.dll")] static extern SafeProcessHandle OpenProcess(uint access,bool inherit,int pid);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
     static extern bool QueryFullProcessImageName(SafeProcessHandle process,uint flags,System.Text.StringBuilder path,ref int size);
@@ -155,14 +157,17 @@ internal static partial class QQ {
                 string.Equals(System.IO.Path.GetFileName(path.ToString()),"QQ.exe",StringComparison.OrdinalIgnoreCase);
         }
     }
-    public static List<IntPtr> Windows() {
-        // Avoid building a managed snapshot of every process and thread on each poll.
-        // Verify executable names for exact title matches only, never cache across polls.
+    public static List<IntPtr> Windows(bool alternate=false) {
+        // Only probe other Chromium titles if the normal QQ windows yielded no rows.
         var found=new List<IntPtr>();
         var title=new System.Text.StringBuilder(4);
+        var type=new System.Text.StringBuilder(64);
         var checkedIds=new Dictionary<int,bool>();
         EnumWindows((h,d)=>{
-            if(GetWindowTextLength(h)!=2 || GetWindowText(h,title,4)!=2 || title[0]!='Q' || title[1]!='Q')return true;
+            bool exact=GetWindowTextLength(h)==2 && GetWindowText(h,title,4)==2 && title[0]=='Q' && title[1]=='Q';
+            if(alternate ? exact : !exact)return true;
+            if(alternate && (GetClassName(h,type,type.Capacity)==0 ||
+                !type.ToString().StartsWith("Chrome_WidgetWin_",StringComparison.Ordinal)))return true;
             GetWindowThreadProcessId(h,out int pid);
             if(!checkedIds.TryGetValue(pid,out var matched))checkedIds[pid]=matched=IsQQ(pid);
             if(matched)found.Add(h);
@@ -170,13 +175,14 @@ internal static partial class QQ {
         },IntPtr.Zero);
         return found;
     }
-    static bool Has(E el,string name) {
-        string classes=el.Cached.ClassName;
+    static bool Has(E el,string name) => HasClass(el.Cached.ClassName,name);
+    internal static bool HasClass(string classes,string name) {
+        if(string.IsNullOrEmpty(classes))return false;
         for(int start=0;start<classes.Length;) {
             int i=classes.IndexOf(name,start,StringComparison.Ordinal);
             if(i<0)return false;
             int end=i+name.Length;
-            if((i==0 || classes[i-1]==' ') && (end==classes.Length || classes[end]==' '))return true;
+            if((i==0 || char.IsWhiteSpace(classes[i-1])) && (end==classes.Length || char.IsWhiteSpace(classes[end])))return true;
             start=end;
         }
         return false;
@@ -200,17 +206,79 @@ internal static partial class QQ {
             foreach(var sub in Descendants(child,children,skip)) yield return sub;
         }
     }
-    public static List<Row> Read(IntPtr h,bool snapshot=false,Dictionary<string,(string Id,int Preview)> tails=null) {
+    internal sealed class ScanResult {
+        internal readonly List<Row> Rows=new List<Row>();
+        internal bool Window,Minimized,Document,List,Denied,Failed;
+        internal int Items;
+        internal string Status {
+            get {
+                if(Rows.Count!=0) {
+                    if(Minimized && !Rows.Any(r=>r.InTray))return "QQ 已最小化，请恢复后点 × 收到托盘";
+                    return (Rows.Any(r=>r.InTray)?"托盘监听":"窗口监听")+$" · {Rows.Count} 个会话";
+                }
+                if(!Window)return "Q01 未找到 QQ 主窗口，请打开电脑版 QQ";
+                if(Minimized)return "QQ 已最小化，请恢复后点 × 收到托盘";
+                if(Items>0)return $"Q05 找到 {Items} 项，未读到名称和时间，请拉宽消息列表";
+                if(List)return "Q04 找到列表，未识别到会话项";
+                if(Denied)return "Q06 访问被拒绝，请让两个程序都以普通权限运行";
+                if(Document)return "Q03 已读取 QQ 界面，未识别到消息列表";
+                if(Failed)return "Q07 QQ 控件读取失败，正在重试";
+                return "Q02 找到 QQ 窗口，未读到消息页控件";
+            }
+        }
+    }
+    internal static ScanResult Scan(Dictionary<string,(string Id,int Preview)> tails) {
+        var result=new ScanResult();
+        void Probe(bool alternate) {
+            foreach(var handle in Windows(alternate)) {
+                result.Window=true;
+                if(!alternate)result.Minimized|=IsMinimized(handle);
+                try { result.Rows.AddRange(Read(handle,true,tails,result)); }
+                catch(UnauthorizedAccessException) { result.Denied=true; }
+                catch(COMException ex) when(ex.HResult==unchecked((int)0x80070005)) { result.Denied=true; }
+                catch(Exception ex) when(ex is ElementNotAvailableException || ex is COMException ||
+                    ex is InvalidOperationException || ex is ArgumentException || ex is TimeoutException) {
+                    result.Failed=true;
+                }
+            }
+        }
+        Probe(false);
+        if(result.Rows.Count==0)Probe(true);
+        return result;
+    }
+    // QQ may expose a wrapper between the list and its rows. Stop at each
+    // row so a nested control can never be counted as a second conversation.
+    internal static IEnumerable<T> ItemRoots<T>(IEnumerable<T> nodes,Func<T,IEnumerable<T>> children,Func<T,bool> match) {
+        foreach(var node in nodes) {
+            if(match(node))yield return node;
+            else foreach(var item in ItemRoots(children(node),children,match))yield return item;
+        }
+    }
+    internal static bool HasListTime(string value) => value=="刚刚" || Regex.IsMatch(value??"",
+        @"^(?:[01]?\d|2[0-3]):[0-5]\d$|^(?:昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天])$|^(?:\d{4}[-/.年])?\d{1,2}[-/.月]\d{1,2}日?$");
+    public static List<Row> Read(IntPtr h,bool snapshot=false,Dictionary<string,(string Id,int Preview)> tails=null,
+        ScanResult scan=null) {
         var root=E.FromHandle(h);
         E pane;
+        E[] unwrapped=null;
         var paneCache=new CacheRequest();
         paneCache.Add(E.ClassNameProperty);
+        paneCache.Add(E.ControlTypeProperty);
         using(paneCache.Activate()) {
             pane=root.FindAll(TreeScope.Descendants,new PropertyCondition(E.ControlTypeProperty,ControlType.Pane))
                 .Cast<E>().FirstOrDefault(x=>Has(x,"recent-contact-list"));
+            if(pane==null) {
+                // Alternate UIA types (List, Group, Custom) or a flattened list.
+                // Inspect only class and control type, never arbitrary window text.
+                var nodes=root.FindAll(TreeScope.Descendants,Condition.TrueCondition).Cast<E>().ToArray();
+                if(scan!=null)scan.Document|=nodes.Any(x=>x.Cached.ControlType==ControlType.Document);
+                pane=nodes.FirstOrDefault(x=>Has(x,"recent-contact-list"));
+                if(pane==null)unwrapped=nodes.Where(x=>Has(x,"recent-contact-item")).ToArray();
+            }
         }
         var rows=new List<Row>();
-        if(pane==null) return rows;
+        if(pane==null && unwrapped.Length==0)return rows;
+        if(scan!=null)scan.List=true;
         bool hidden=!IsWindowVisible(h) && !IsMinimized(h);
         // Polling needs cached properties only. Reacquire live controls for each reply.
         var listCache=Request(TreeScope.Subtree);
@@ -218,26 +286,49 @@ internal static partial class QQ {
             listCache.AutomationElementMode=AutomationElementMode.None;
             listCache.Add(E.RuntimeIdProperty);
         }
-        using(listCache.Activate()) {
-            foreach(E item in pane.FindAll(TreeScope.Children,Condition.TrueCondition)) {
-                if(!Has(item,"recent-contact-item")) continue;
-                var nodes=Descendants(item,CachedChildren).ToList();
-                var content=nodes.FirstOrDefault(x=>Has(x,"item__content"));
-                if(content==null)continue;
-                // Exclude the entire badge subtree, even when its number equals
-                // a real message or appears between two text fragments.
-                var parts=Descendants(content,CachedChildren,IsBadge).Where(x=>x.Cached.ControlType==ControlType.Text)
-                    .Select(x=>x.Cached.Name.Trim()).Where(s=>s.Length!=0).ToList();
-                if(parts.Count<2)continue;
-                var unread=nodes.FirstOrDefault(IsBadge);
-                var badge=unread?.Cached.Name??"";
-                var preview=string.Concat(parts.Skip(2));
-                var id=snapshot?(int[])item.GetCachedPropertyValue(E.RuntimeIdProperty):item.GetRuntimeId();
-                rows.Add(new Row{Window=h, InTray=hidden, Name=parts[0],Time=parts[1],Preview=preview,Badge=badge,
-                    Id=string.Join(".",id),Element=snapshot?null:item,Selected=Has(item,"recent-contact-item--selected"),
-                    Muted=nodes.Any(x=>Has(x,"no-disturb-icon"))});
+        IEnumerable<E> FindItems() {
+            if(pane!=null) {
+                using(listCache.Activate()) {
+                    var children=pane.FindAll(TreeScope.Children,Condition.TrueCondition).Cast<E>();
+                    return ItemRoots(children,CachedChildren,x=>Has(x,"recent-contact-item"));
+                }
             }
+            return unwrapped.Select(x=>x.GetUpdatedCache(listCache)).Where(x=>Has(x,"recent-contact-item"));
         }
+        void ReadItem(E item) {
+            var nodes=Descendants(item,CachedChildren).ToList();
+            var content=nodes.FirstOrDefault(x=>Has(x,"item__content") || Has(x,"recent-contact-item__content"));
+            // Exclude the entire badge subtree, even when its number equals
+            // a real message or appears between two text fragments.
+            var parts=Descendants(content??item,CachedChildren,IsBadge).Where(x=>x.Cached.ControlType==ControlType.Text)
+                .Select(x=>x.Cached.Name.Trim()).Where(s=>s.Length!=0).ToList();
+            // Without the normal content container require an explicit time
+            // in the second position. Never guess a name from a text blob.
+            if(parts.Count<2 || (content==null && !HasListTime(parts[1])))return;
+            var unread=nodes.FirstOrDefault(IsBadge);
+            var badge=unread?.Cached.Name??"";
+            var preview=string.Concat(parts.Skip(2));
+            var id=snapshot?(int[])item.GetCachedPropertyValue(E.RuntimeIdProperty):item.GetRuntimeId();
+            rows.Add(new Row{Window=h, InTray=hidden, Name=parts[0],Time=parts[1],Preview=preview,Badge=badge,
+                Id=string.Join(".",id),Element=snapshot?null:item,Selected=Has(item,"recent-contact-item--selected"),
+                Muted=nodes.Any(x=>Has(x,"no-disturb-icon"))});
+        }
+        // Keep the usual control view for existing clients. Retry the raw
+        // accessibility tree only if the standard pass yielded nothing.
+        int ReadItems() {
+            int count=0;
+            foreach(var item in FindItems()) {
+                count++;
+                ReadItem(item);
+            }
+            return count;
+        }
+        int itemCount=ReadItems();
+        if(rows.Count==0) {
+            listCache.TreeFilter=Automation.RawViewCondition;
+            itemCount=Math.Max(itemCount,ReadItems());
+        }
+        if(scan!=null)scan.Items+=itemCount;
         var selected=rows.FirstOrDefault(r=>r.Selected && r.FreshTime);
         if(selected!=null && snapshot) {
             // A pane being replaced during a reply must not discard other conversations.

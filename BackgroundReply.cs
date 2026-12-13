@@ -33,7 +33,7 @@ internal static partial class QQ {
             owner=sidebar;
             GetWindowThreadProcessId(h,out pid);
             visible=IsWindowVisible(h);
-            Require(pid!=0 && Windows().Contains(h),"原来的 QQ 窗口已关闭。");
+            Require(pid!=0 && (Windows().Contains(h) || Windows(alternate:true).Contains(h)),"原来的 QQ 窗口已关闭。");
             // A minimized Chromium client can restore itself on WM_ACTIVATE.
             Require(!IsMinimized(h),"QQ 已最小化，请恢复后点 × 收到托盘。");
         }

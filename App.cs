@@ -14,6 +14,11 @@ using Forms=System.Windows.Forms;
 using System.Reflection;
 using Microsoft.Win32;
 
+[assembly: AssemblyVersion("0.1.0.3")]
+[assembly: AssemblyFileVersion("0.1.0.3")]
+[assembly: AssemblyInformationalVersion("0.1.0-beta.3")]
+[assembly: AssemblyProduct("QQ Sideband")]
+
 namespace Sideband {
 internal sealed class Delivery {
     public readonly string Error,BubbleId;
@@ -225,26 +230,15 @@ internal sealed partial class App {
         scanning=true;
         lastScan=DateTime.UtcNow;
         int token=epoch;
-        bool minimized=false;
         var tails=changes.CurrentTails();
         try {
-            var rows=await Task.Run(()=>{
-                var all=new List<Row>();
-                foreach(var handle in QQ.Windows()) {
-                    minimized|=QQ.IsMinimized(handle);
-                    try {all.AddRange(QQ.Read(handle,snapshot:true,tails:tails));}
-                    catch(System.Windows.Automation.ElementNotAvailableException) { }
-                }
-                return all;
-            });
+            var scan=await Task.Run(()=>QQ.Scan(tails));
             if(token!=epoch||stopped)return;
-            state=minimized && !rows.Any(r=>r.InTray) ? "QQ 已最小化，请恢复后点 × 收到托盘" :
-                rows.Count>0 ? (rows.Any(r=>r.InTray)?"托盘监听":"窗口监听")+$" · {rows.Count} 个会话" :
-                "未读到列表，请展开 QQ 消息页";
+            state=scan.Status;
             string tooltip="Sideband · "+state;
             if(icon.Text!=tooltip)icon.Text=tooltip;
-            ProcessRows(rows);
-        } catch {state="QQ 界面暂不可用，正在重试";}
+            ProcessRows(scan.Rows);
+        } catch {if(token==epoch && !stopped)state="Q07 QQ 控件读取失败，正在重试";}
         finally { scanning=false; }
     }
     void ProcessRows(List<Row> rows) {
@@ -431,7 +425,7 @@ internal sealed partial class App {
             WindowStartupLocation=WindowStartupLocation.CenterScreen,Background=Color("#0B1621"),Foreground=Color("#D0F7FD"),
             Topmost=true,FontFamily=new FontFamily("Microsoft YaHei UI"),MaxHeight=SystemParameters.WorkArea.Height-12,
             Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
-        stateLabel=new TextBlock{Text=state,FontSize=17,Foreground=Color("#60FAFF")};
+        stateLabel=new TextBlock{Text=state,FontSize=17,TextWrapping=TextWrapping.Wrap,Foreground=Color("#60FAFF")};
         panel.Children.Add(stateLabel);
         panel.Children.Add(new TextBlock{Text="原版 QQ 请停在消息页，点 × 收到托盘。显示“托盘监听”表示可读取列表。最小化可能暂停更新。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,10,0,18)});
         var saveBridge=AddBridgeSettings(panel);

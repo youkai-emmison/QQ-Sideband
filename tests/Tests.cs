@@ -289,7 +289,35 @@ internal static class Tests {
             "keep real numeric messages and suffixes");
         Assert(Preview("hello","99+ 条未读消息","99+")=="hello","exclude capped unread subtree");
     }
+    static void CheckListDiscovery(){
+        Assert(QQ.HasClass("layout\trecent-contact-item   active","recent-contact-item") &&
+            !QQ.HasClass("recent-contact-item__content","recent-contact-item") &&
+            !QQ.HasClass(null,"recent-contact-item"),"match full list class tokens only");
+        var children=new Dictionary<int,int[]>{{0,new[]{1,2}}, {2,new[]{3,4}}, {3,new[]{5}}};
+        var roots=QQ.ItemRoots(new[]{0,6},n=>children.TryGetValue(n,out var nested)?nested:new int[0],n=>n>=3);
+        Assert(roots.SequenceEqual(new[]{3,4,6}),"wrapped and direct rows keep list order without counting nested duplicates");
+        Assert(QQ.HasListTime("刚刚") && QQ.HasListTime("8:05") && QQ.HasListTime("23:59") &&
+            !QQ.HasListTime("25:99") && !QQ.HasListTime("chat 08:30") && !QQ.HasListTime(null),
+            "unlabelled content requires a standalone list timestamp");
+        var scan=new QQ.ScanResult();
+        Assert(scan.Status.StartsWith("Q01"),"window missing");
+        scan.Window=true;
+        Assert(scan.Status.StartsWith("Q02"),"window with no controls");
+        scan.Document=true;
+        Assert(scan.Status.StartsWith("Q03"),"document with no list");
+        scan.List=true;
+        Assert(scan.Status.StartsWith("Q04"),"list with no items");
+        scan.Items=1;
+        Assert(scan.Status.StartsWith("Q05"),"unreadable row fields");
+        scan.Rows.Add(new Row{InTray=true,Name="private",Preview="secret"});
+        Assert(scan.Status=="托盘监听 · 1 个会话","status counts before name filtering and contains no private text");
+        scan=new QQ.ScanResult{Window=true,Denied=true};
+        Assert(scan.Status.StartsWith("Q06"),"permission denied");
+        scan.Denied=false;scan.Failed=true;
+        Assert(scan.Status.StartsWith("Q07"),"stale UIA control");
+    }
     public static int Run(bool offline=false){
+        CheckListDiscovery();
         CheckPreviewParts();
         CheckReplyEvidence();
         Assert(QQ.ValidText("中文标点，OK 👍") && QQ.ValidText(new string('a',500)),"Unicode single-line reply");
@@ -384,7 +412,7 @@ internal static class Tests {
         Assert(QQ.VerifySubmission(()=>sourceOk,()=>{sourceOk=false;return true;},()=>{})==Delivery.Unconfirmed,
             "reject source change during verification");
         if(offline)return 0;
-        var snapshots=QQ.Windows().SelectMany(h=>QQ.Read(h,snapshot:true)).ToList();
+        var snapshots=QQ.Scan(null).Rows;
         Assert(snapshots.All(row=>row.Element==null && !string.IsNullOrEmpty(row.Id)),
             "polling keeps identity without live UI automation controls");
         Console.WriteLine("QQ readable rows = "+snapshots.Count);
