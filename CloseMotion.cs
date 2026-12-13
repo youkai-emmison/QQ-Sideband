@@ -15,8 +15,9 @@ internal sealed partial class App {
 
     void StartClose() {
         StopMotion();
-        window.UpdateLayout();
         closingMotion=true;
+        UpdateSignals();
+        window.UpdateLayout();
         surface.IsHitTestVisible=false;
         input.IsReadOnly=true;
         var scroll=Get<ScrollViewer>("Scroll");

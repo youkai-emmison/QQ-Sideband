@@ -29,7 +29,11 @@ internal sealed partial class App {
         Get<Grid>("Root").Children.Add(lights);
         window.PreviewMouseDown+=(s,e)=>StopMotion();
         window.PreviewKeyDown+=(s,e)=>StopMotion();
-        window.IsVisibleChanged+=(s,e)=>{if(!window.IsVisible)StopMotion();};
+        InitSignals();
+        window.IsVisibleChanged+=(s,e)=>{
+            if(!window.IsVisible)StopMotion();
+            UpdateSignals();
+        };
     }
     void StartMotion(bool opening) {
         StopMotion();

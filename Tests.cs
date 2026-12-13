@@ -56,6 +56,7 @@ internal sealed partial class App {
         var origin=new Point(window.Left,window.Top);
         Btn("Dismiss").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         verify(active==null && sessions.Count==0,"close immediately ends the session");
+        verify(!signalTimer.IsEnabled && !signalWatch.IsRunning,"stop signal motion before closing");
         if(!SystemParameters.ClientAreaAnimation) {
             verify(!window.IsVisible && !motionWatch.IsRunning,"respect disabled animations");
             return;
@@ -131,6 +132,28 @@ internal sealed partial class App {
         s.Add("马上到！",true,"08:02");
         sessions.Add(s.Row.Key,s);Select(s);StopMotion();window.UpdateLayout();
         var first=MessageAt(0);var second=MessageAt(1);
+        verify(signalTimer.IsEnabled==SystemParameters.ClientAreaAnimation,"signal motion respects Windows animation setting");
+        SignalFrame(3);
+        verify(messageMotion.Spin.Angle==90 && replyMotion.Spin.Angle==-90 &&
+            first.Signal.Children[0].RenderTransform.Value.IsIdentity &&
+            second.Signal.Children[0].RenderTransform.Value.IsIdentity &&
+            messageMotion.Spin.Transform(new Point(32,32))==new Point(32,32),
+            "opposite rotations with stationary center glyphs");
+        SignalFrame(6.2);
+        double redStart=messageMotion.Sweep.Y;
+        SignalFrame(6.8);
+        double redEnd=messageMotion.Sweep.Y;
+        verify(redStart<0 && redEnd>32 && redEnd<64 && replyMotion.Sweep.Y<=-25,
+            "red scan descends independently");
+        SignalFrame(9);
+        verify(replyMotion.Sweep.Y>0 && messageMotion.Sweep.Y<=-25 &&
+            first.Signal.Clip==Signals.Plate && second.Signal.Clip==Signals.Plate,
+            "green scan staggered and both clipped to tile");
+        SignalFrame(12);
+        verify(messageMotion.Spin.Angle==0 && replyMotion.Spin.Angle==0 &&
+            messageMotion.Sweep.Y<=-25 && replyMotion.Sweep.Y<=-25,"full turn and clear interval");
+        SignalFrame(26.8);
+        verify(Math.Abs(messageMotion.Sweep.Y-redEnd)<.001,"scan repeats after 20 seconds");
         verify(first.Signal.HorizontalAlignment==HorizontalAlignment.Left &&
             second.Signal.HorizontalAlignment==HorizontalAlignment.Right &&
             first.Body.TextAlignment==TextAlignment.Left && second.Body.TextAlignment==TextAlignment.Right &&
@@ -141,11 +164,15 @@ internal sealed partial class App {
         verify(first.Stamp.Text=="08:01" && second.Stamp.Text=="08:02" &&
             Text("Contact").Visibility==Visibility.Visible,"individual timestamps and reply recipient");
         s.Add("第三条");Select(s);
+        verify(MessageAt(2).Signal.Children[1].RenderTransform==messageMotion.Spin &&
+            Math.Abs(messageMotion.Sweep.Y-redEnd)<.001,"follow-up joins motion without restarting it");
         verify(MessageAt(0)==first && MessageAt(1)==second,"reuse existing rows on new arrivals");
         for(int i=0;i<32;i++){s.Add("消息"+i);Select(s);}
         verify(feed.Children.Count==30 && MessageAt(0).Body.Text=="消息2" &&
             MessageAt(29).Body.Text=="消息31","keep newest 30 floating messages");
         End(s);
+        verify(!signalTimer.IsEnabled && !signalWatch.IsRunning && messageMotion.Spin.Angle==0,
+            "hidden window releases signal timer and resets phase");
     }
 }
 internal static class Tests {

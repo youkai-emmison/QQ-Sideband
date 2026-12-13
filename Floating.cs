@@ -15,30 +15,28 @@ internal sealed class ChatLine {
 }
 
 internal sealed partial class App {
-    // Share two immutable vector drawings across every row, including at high DPI.
+    // The plate and center glyph never move. Only the separate overlay layers animate.
     static class Signals {
+        internal static readonly Geometry Plate=MakePlate();
         internal static readonly DrawingImage Message=Build(false),Reply=Build(true);
+        static Geometry MakePlate() {
+            var plate=Geometry.Parse("M0 0H64V57L57 64H0Z");
+            plate.Freeze();
+            return plate;
+        }
         static DrawingImage Build(bool mine) {
             var g=new DrawingGroup();
-            var hot=Color(mine?"#23FF69":"#FF422A");
             var edge=Color(mine?"#75FF93":"#FF6359");
-            var plate=Geometry.Parse("M0 0H64V57L57 64H0Z");
-            var arc=Geometry.Parse("M17 10 Q-4 30 15 50 M47 54 Q68 34 49 14");
             using(var dc=g.Open()) {
                 var fill=new LinearGradientBrush{StartPoint=new Point(),EndPoint=new Point(0.95,1)};
                 fill.GradientStops.Add(new GradientStop(((SolidColorBrush)Color(mine?"#0A8B49":"#B62620")).Color,0));
                 fill.GradientStops.Add(new GradientStop(((SolidColorBrush)Color(mine?"#023925":"#460913")).Color,.6));
                 fill.GradientStops.Add(new GradientStop(((SolidColorBrush)Color(mine?"#127439":"#9E151B")).Color,1));
-                dc.PushClip(plate);
-                dc.DrawGeometry(fill,null,plate);
+                dc.PushClip(Plate);
+                dc.DrawGeometry(fill,null,Plate);
                 var scan=new Pen(Color("#33100418"),1);
                 for(double y=2.5;y<64;y+=3)dc.DrawLine(scan,new Point(0,y),new Point(64,y));
-                foreach(double width in new[]{10.0,7.0,4.2}) {
-                    dc.PushOpacity(width>5?.17:1);
-                    dc.DrawGeometry(null,new Pen(hot,width),arc);
-                    dc.Pop();
-                }
-                dc.DrawGeometry(null,new Pen(edge,1.6),plate);
+                dc.DrawGeometry(null,new Pen(edge,1.6),Plate);
                 dc.DrawGeometry(null,new Pen(edge,3),Geometry.Parse("M0 7V0H7 M57 0H64V7 M64 57L57 64H50 M0 57V64H7"));
                 if(mine) {
                     dc.DrawGeometry(null,new Pen(Color("#F2FFF1"),2.3),
@@ -62,8 +60,8 @@ internal sealed partial class App {
     sealed class FloatingRow : Grid {
         public readonly ChatLine Line;
         public readonly TextBlock Body,Sender,Stamp;
-        public readonly Image Signal;
-        public FloatingRow(ChatLine line,string name,MouseButtonEventHandler drag) {
+        public readonly Grid Signal;
+        public FloatingRow(ChatLine line,string name,MouseButtonEventHandler drag,SignalMotion motion) {
             Line=line;
             bool me=line.Mine;
             var side=me?HorizontalAlignment.Right:HorizontalAlignment.Left;
@@ -83,8 +81,10 @@ internal sealed partial class App {
             DockPanel.SetDock(Stamp,me?Dock.Left:Dock.Right);
             tag.Children.Add(Stamp);tag.Children.Add(Sender);
             Children.Add(tag);
-            Signal=new Image{Source=me?Signals.Reply:Signals.Message,Width=64,Height=64,
+            Signal=new Grid{Width=64,Height=64,Clip=Signals.Plate,
                 HorizontalAlignment=side,VerticalAlignment=VerticalAlignment.Top,Cursor=Cursors.SizeAll};
+            Signal.Children.Add(new Image{Source=me?Signals.Reply:Signals.Message});
+            motion.Attach(Signal);
             Signal.MouseLeftButtonDown+=drag;
             SetRow(Signal,1);Children.Add(Signal);
             Body=new TextBlock{Text=line.Text,TextWrapping=TextWrapping.Wrap,FontSize=19,LineHeight=29,
@@ -100,7 +100,8 @@ internal sealed partial class App {
         if(feed.Children.Count>0 && session.Lines.Count>0 &&
             ((FloatingRow)feed.Children[0]).Line!=session.Lines[0])feed.Children.RemoveAt(0);
         for(int i=feed.Children.Count;i<session.Lines.Count;i++)
-            feed.Children.Add(new FloatingRow(session.Lines[i],session.Row.Name,DragPanel));
+            feed.Children.Add(new FloatingRow(session.Lines[i],session.Row.Name,DragPanel,
+                session.Lines[i].Mine?replyMotion:messageMotion));
     }
     FloatingRow MessageAt(int index)=>(FloatingRow)feed.Children[index];
     void UpdateHint() {
