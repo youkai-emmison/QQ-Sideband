@@ -31,12 +31,15 @@ internal sealed partial class App {
         }
         writing.Busy=false;
         var other=sessions[Background(0).Key];
+        verify(Text("Unread").Text=="8" && Get<Border>("Badge").Visibility==Visibility.Visible,
+            "header displays the pending count");
         verify(active==writing && input.Text=="草稿" && other.Pending==8 && other.Unavailable==0 &&
-            other.Lines.Count==8 && other.Lines.All(x=>x.Item1=="1"),"8 identical background arrivals during overlapping replies");
+            other.Lines.Count==8 && other.Lines.All(x=>x.Text=="1"),"8 identical background arrivals during overlapping replies");
         Cycle();StopMotion();window.UpdateLayout();
         verify(active==other && other.Pending==0 && feed.Children.Count==8 &&
             Get<ScrollViewer>("Scroll").ScrollableHeight>0 && Text("MessageCount").Text=="共 8 条",
-            "switch shows all eight bubbles with paging and resets unread count");
+            "switch shows all eight messages with paging and resets unread count");
+        verify(Get<Border>("Badge").Visibility==Visibility.Collapsed,"switch clears the badge");
         Cycle();
         verify(active==writing && input.Text=="草稿","background traffic preserves the active draft");
         ProcessRows(new List<Row>{Writing(),Background(11)});
@@ -49,7 +52,7 @@ internal sealed partial class App {
     void CheckClose(Action<bool,string> verify) {
         Demo();
         StopMotion();
-        var first=(TextBlock)((Border)feed.Children[0]).Child;
+        var first=MessageAt(0).Body;
         var origin=new Point(window.Left,window.Top);
         Btn("Dismiss").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         verify(active==null && sessions.Count==0,"close immediately ends the session");
@@ -102,8 +105,10 @@ internal sealed partial class App {
         }
         var dark=Snapshot(0);
         var clear=Snapshot(MaxTransparency);
-        verify(Pixels(dark,surface,10,80,1,1)[3]>230 && Pixels(clear,surface,10,80,1,1)[3]<30,
-            "background pixels respond to slider");
+        var baseAlpha=Pixels(dark,surface,200,151,1,1)[3];
+        var clearAlpha=Pixels(clear,surface,200,151,1,1)[3];
+        verify(baseAlpha>90 && baseAlpha<220 && Math.Abs(clearAlpha-baseAlpha*.1)<2,
+            "floating backdrop responds to slider");
         void Fixed(FrameworkElement element,string name) {
             int w=(int)element.ActualWidth-16, h=(int)element.ActualHeight-12;
             var before=Pixels(dark,element,6,5,w,h);
@@ -112,14 +117,35 @@ internal sealed partial class App {
             bool stable=before.Select((v,i)=>Math.Abs(v-after[i])<=(i%4==3?1:0)).All(ok=>ok);
             verify(stable && before[3]==255,name+" pixels stay opaque");
         }
-        Fixed(Get<Grid>("Avatar"),"avatar");
-        Fixed((Border)feed.Children[0],"incoming bubble and text");
-        Fixed((Border)feed.Children[1],"outgoing bubble and text");
+        Fixed(MessageAt(0).Signal,"red MSG tile");
+        Fixed(MessageAt(1).Signal,"green reply tile");
         Fixed(Get<Grid>("InputPlate"),"reply field");
         Fixed(Btn("Send"),"send button");
         verify(Text("Contact").Opacity==1 && header.Opacity==1 && identity.Opacity==1 &&
             footer.Opacity==1 && surface.Opacity==1,"foreground keeps its own opacity");
         ApplyTransparency(35);
+    }
+    void CheckFloating(Action<bool,string> verify) {
+        var s=new Session{Row=new Row{Name=new string('星',50)}};
+        s.Add(new string('好',90),false,"08:01");
+        s.Add("马上到！",true,"08:02");
+        sessions.Add(s.Row.Key,s);Select(s);StopMotion();window.UpdateLayout();
+        var first=MessageAt(0);var second=MessageAt(1);
+        verify(first.Signal.HorizontalAlignment==HorizontalAlignment.Left &&
+            second.Signal.HorizontalAlignment==HorizontalAlignment.Right &&
+            first.Body.TextAlignment==TextAlignment.Left && second.Body.TextAlignment==TextAlignment.Right &&
+            first.Background==null && second.Background==null,"floating layout without message boxes");
+        verify(first.Sender.ActualWidth<=345 && first.Body.ActualHeight>first.Body.LineHeight*4 &&
+            first.Body.ActualWidth<=320 && first.Sender.Text==s.Row.Name && second.Sender.Text=="我",
+            "long names trim and messages wrap clear of signal tiles");
+        verify(first.Stamp.Text=="08:01" && second.Stamp.Text=="08:02" &&
+            Text("Contact").Visibility==Visibility.Visible,"individual timestamps and reply recipient");
+        s.Add("第三条");Select(s);
+        verify(MessageAt(0)==first && MessageAt(1)==second,"reuse existing rows on new arrivals");
+        for(int i=0;i<32;i++){s.Add("消息"+i);Select(s);}
+        verify(feed.Children.Count==30 && MessageAt(0).Body.Text=="消息2" &&
+            MessageAt(29).Body.Text=="消息31","keep newest 30 floating messages");
+        End(s);
     }
 }
 internal static class Tests {
@@ -187,7 +213,7 @@ internal static class Tests {
         reply.Draft=" hello ";
         Assert(!reply.CanSubmit,"editing and restoring text cannot bypass guard");
         reply.Draft="different";reply.Complete("different",Delivery.Accepted);
-        Assert(reply.Draft=="" && reply.Lines.Count==1 && reply.Lines[0].Item2,"confirmed send clears draft once");
+        Assert(reply.Draft=="" && reply.Lines.Count==1 && reply.Lines[0].Mine,"confirmed send clears draft once");
         var friend=new Row{Account=1111,Peer=2222,Name="same"};
         var group=new Row{Account=1111,Peer=2222,Name="same",Group=true};
         Assert(friend.Key!=group.Key && friend.Matches(new HashSet<string>{"2222"}) &&

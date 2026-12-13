@@ -55,8 +55,8 @@ internal sealed partial class App {
         openingMotion=false;
         surface.Clip=null;
         surface.Opacity=header.Opacity=identity.Opacity=composer.Opacity=footer.Opacity=1;
-        foreach(Border bubble in feed.Children) {
-            var label=(TextBlock)bubble.Child;
+        foreach(FloatingRow row in feed.Children) {
+            var label=row.Body;
             label.OpacityMask=null;
             label.RenderTransform=Transform.Identity;
         }
@@ -115,7 +115,7 @@ internal sealed partial class App {
             }
         }
         if(feed.Children.Count==0)return;
-        var text=(TextBlock)((Border)feed.Children[feed.Children.Count-1]).Child;
+        var text=MessageAt(feed.Children.Count-1).Body;
         Reveal(text,openingMotion?t-600:t,openingMotion?470:425);
     }
 

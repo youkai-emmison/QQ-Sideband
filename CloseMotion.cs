@@ -23,7 +23,7 @@ internal sealed partial class App {
         exitLines=0;
         // Count only the visible lines, including wrapped lines in partially scrolled bubbles.
         for(int i=feed.Children.Count-1;i>=0;i--) {
-            var label=(TextBlock)((Border)feed.Children[i]).Child;
+            var label=MessageAt(i).Body;
             double top=label.TranslatePoint(new Point(),scroll).Y, lh=label.LineHeight;
             int first=Math.Max(0,(int)Math.Floor(-top/lh));
             int end=Math.Min((int)Math.Round(label.ActualHeight/lh),(int)Math.Ceiling((scroll.ActualHeight-top)/lh));

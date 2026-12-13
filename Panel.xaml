@@ -4,7 +4,7 @@
  FontFamily="Microsoft YaHei UI" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Foreground="#E5FFFF">
  <Window.Resources>
   <SolidColorBrush x:Key="Aqua" Color="#60FAFF"/>
-  <SolidColorBrush x:Key="Coral" Color="#FF5362"/>
+  <DropShadowEffect x:Key="Contrast" ShadowDepth="1" BlurRadius="4" Direction="270" Color="#000512" Opacity="1"/>
   <Style TargetType="Button">
    <Setter Property="Cursor" Value="Hand"/><Setter Property="Background" Value="Transparent"/>
    <Setter Property="Foreground" Value="#8BB5C1"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
@@ -22,84 +22,114 @@
  </Window.Resources>
  <Grid x:Name="Root" Margin="4,4,4,6">
   <Grid x:Name="Surface">
-  <Canvas><Path x:Name="Backdrop" Width="400" Height="{Binding ActualHeight, ElementName=Root}" Data="M 0,13 L 13,0 400,0 400,282 383,299 0,299 Z" Stretch="Fill" Stroke="#995C5061">
-   <Path.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="0.65,1">
-    <GradientStop Color="#FA251421" Offset="0"/><GradientStop Color="#F6081320" Offset="0.53"/><GradientStop Color="#F607171F" Offset="1"/>
-   </LinearGradientBrush></Path.Fill>
-  </Path></Canvas>
-  <Path Data="M0,48 L0,13 13,0 133,0 140,6 188,6" Stroke="{StaticResource Coral}" StrokeThickness="2" VerticalAlignment="Top" HorizontalAlignment="Left"/>
-  <Path Data="M0,0 H152 M157,0 H164 M169,0 H176 M181,0 H188" Stroke="#ADFF5362" StrokeThickness="2" VerticalAlignment="Top" HorizontalAlignment="Right"/>
-  <StackPanel Margin="19,12,17,15">
-   <Grid Height="32" x:Name="Header" Background="Transparent" Cursor="SizeAll">
+  <Canvas IsHitTestVisible="False">
+   <Canvas.OpacityMask>
+    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+     <GradientStop Offset="0" Color="Transparent"/><GradientStop Offset=".085" Color="Black"/>
+     <GradientStop Offset=".915" Color="Black"/><GradientStop Offset="1" Color="Transparent"/>
+    </LinearGradientBrush>
+   </Canvas.OpacityMask>
+   <Path x:Name="Backdrop" Width="400" Height="{Binding ActualHeight, ElementName=Root}" Stretch="Fill" Data="M0 0H400V400H0Z">
+    <Path.Fill>
+     <RadialGradientBrush RadiusX="0.70" RadiusY="0.71">
+      <GradientStop Offset="0" Color="#C0020917"/>
+      <GradientStop Offset="0.56" Color="#A5020B19"/>
+      <GradientStop Offset="1" Color="#00020B19"/>
+     </RadialGradientBrush>
+    </Path.Fill>
+    <Path.OpacityMask>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Offset="0" Color="Transparent"/><GradientStop Offset=".07" Color="Black"/>
+      <GradientStop Offset=".93" Color="Black"/><GradientStop Offset="1" Color="Transparent"/>
+     </LinearGradientBrush>
+    </Path.OpacityMask>
+   </Path>
+  </Canvas>
+  <StackPanel Margin="2,9,2,10">
+   <Grid x:Name="Header" Background="Transparent" Cursor="SizeAll" Height="30" Margin="0,0,0,19" Effect="{StaticResource Contrast}">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-     <Path Stroke="{StaticResource Coral}" StrokeThickness="1.7" Data="M1,1 H21 V14 H9 L4,18 V14 H1 Z M2,2 L11,9 20,2" VerticalAlignment="Center"/>
-     <TextBlock x:Name="Caption" Text="QQ  新消息" Foreground="{StaticResource Coral}" FontSize="15" FontWeight="Bold" Margin="10,0,0,1"/>
-     <Path Fill="#CAFF5362" Data="M5,0 H9 L4,11 H0 Z M12,0 H16 L11,11 H7 Z M19,0 H23 L18,11 H14 Z" Margin="12,1,0,0" VerticalAlignment="Center"/>
+     <Path Stroke="#A9EBED" StrokeThickness="1.45" Data="M1 2H18V14H7L3 17V14H1Z M2 3L9.5 9 17 3" VerticalAlignment="Center"/>
+     <TextBlock x:Name="Caption" Text="QQ" Foreground="{StaticResource Aqua}" FontFamily="Bahnschrift, Microsoft YaHei UI" FontSize="16" FontWeight="SemiBold" Margin="9,0,0,0" VerticalAlignment="Center"/>
     </StackPanel>
-    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-     <Button x:Name="Next" Padding="6,2" Margin="0,0,4,0" FontSize="12" ToolTip="切换本轮会话" Visibility="Collapsed"/>
-     <Button x:Name="Settings" Width="31" ToolTip="背景透明度、位置与会话设置">
-      <Path Stroke="#9ABCC8" StrokeThickness="1.5" Data="M0,2 H5 M9,2 H16 M0,8 H10 M14,8 H16 M0,14 H3 M7,14 H16 M5,0 H9 V4 H5 Z M10,6 H14 V10 H10 Z M3,12 H7 V16 H3 Z"/>
-     </Button>
-     <Button x:Name="Dismiss" Width="30" ToolTip="结束本轮交流并清空">
-      <Path Stroke="{StaticResource Coral}" StrokeThickness="1.7" Data="M1,1 L14,14 M14,1 L1,14"/>
-     </Button>
-    </StackPanel>
-   </Grid>
-   <Border Background="#605B455C" Height="1" Margin="0,6,0,15"/>
-   <Grid x:Name="Identity" Background="Transparent" Cursor="SizeAll" ToolTip="按住拖动侧边栏，松开后自动记住位置">
-    <Grid x:Name="Avatar" Width="54" Height="54" HorizontalAlignment="Left" Background="#142F40">
-     <Path Stroke="#A755FBFF" StrokeThickness="1.6" Data="M0,11 V0 H11 M43,0 H54 V11 M54,43 V54 H43 M11,54 H0 V43"/>
-     <Path Stroke="#3029C7DD" Data="M0,14 H54 M0,27 H54 M0,40 H54 M14,0 V54 M27,0 V54 M40,0 V54"/>
-     <Path Stroke="{StaticResource Aqua}" StrokeThickness="1.9" Fill="#092230" Data="M10,32 L13,11 23,18 H31 L41,11 44,32 33,42 H21 Z M14,15 L19,22 M40,15 L35,22 M23,34 L27,37 31,34"/>
-     <Path Fill="{StaticResource Aqua}" Data="M15,25 L24,27 23,31 18,30 Z M39,25 L30,27 31,31 36,30 Z"/>
-     <Path Fill="{StaticResource Coral}" Data="M38,39 H49 V42 H38 Z M35,44 H45 V46 H35 Z"/>
-    </Grid>
-    <StackPanel Margin="68,0,0,0" VerticalAlignment="Center">
-     <TextBlock x:Name="Contact" FontSize="22" FontWeight="Bold" Foreground="{StaticResource Aqua}" TextTrimming="CharacterEllipsis" Text="弥生"/>
-     <Grid Margin="1,4,0,0">
+    <DockPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+     <TextBlock x:Name="Contact" Foreground="#B1E6E9" Visibility="Collapsed" Margin="0,0,8,0" FontSize="13" TextTrimming="CharacterEllipsis" MaxWidth="130"/>
+     <Border Height="1"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+       <GradientStop Color="#A24ECED5" Offset="0"/><GradientStop Color="#224ECED5" Offset="1"/>
+     </LinearGradientBrush></Border.Background></Border>
+    </DockPanel>
+    <StackPanel Grid.Column="2" Orientation="Horizontal">
+     <Button x:Name="Next" Padding="4,2" Margin="0,0,3,0" FontSize="12" Foreground="#C5E5EB" ToolTip="切换本轮会话" Visibility="Collapsed">
       <StackPanel Orientation="Horizontal">
-       <Path Data="M0,7 H3 V11 H0 Z M5,5 H8 V11 H5 Z M10,2 H13 V11 H10 Z M15,0 H18 V11 H15 Z" Fill="#52D8E5" VerticalAlignment="Center"/>
-       <TextBlock x:Name="Channel" Text="SIDEBAND  /  01" FontFamily="Consolas" FontSize="12" Foreground="#90B6C5" Margin="8,0,0,0"/>
+       <TextBlock x:Name="SessionCount" VerticalAlignment="Center"/>
+       <Border x:Name="Badge" Margin="7,0,0,0" MinWidth="19" Height="19" Padding="3,0" Background="#FF5349">
+        <TextBlock x:Name="Unread" Foreground="#250908" FontFamily="Bahnschrift" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+       </Border>
+       <Path Stroke="#BED9E2" StrokeThickness="1.3" Data="M1 1L6 6 1 11" VerticalAlignment="Center" Margin="8,0,1,0"/>
       </StackPanel>
-      <TextBlock x:Name="Clock" FontFamily="Consolas" FontSize="13" HorizontalAlignment="Right" Foreground="#98B5C2"/>
-     </Grid>
+     </Button>
+     <Button x:Name="Settings" Width="31" ToolTip="背景透明度、位置与会话设置">
+      <Path Stroke="#A9EBED" StrokeThickness="1.4" Data="M0,2 H5 M9,2 H16 M0,8 H10 M14,8 H16 M0,14 H3 M7,14 H16 M5,0 H9 V4 H5 Z M10,6 H14 V10 H10 Z M3,12 H7 V16 H3 Z"/>
+     </Button>
+     <Button x:Name="Dismiss" Width="25" ToolTip="结束本轮交流并清空">
+      <Path Stroke="#A9EBED" StrokeThickness="1.5" Data="M1 1L14 14 M14 1L1 14" Margin="5,0,0,0"/>
+     </Button>
     </StackPanel>
    </Grid>
-   <Grid x:Name="ScrollNav" Visibility="Collapsed" Margin="0,10,0,-9" Height="24" Background="#102C39">
+   <Grid x:Name="Identity">
+    <StackPanel>
+   <Grid x:Name="ScrollNav" Visibility="Collapsed" Margin="0,0,0,6" Height="24" Background="#C8102C39">
     <Button x:Name="Earlier" Content="↑ 上翻" Padding="9,1" FontSize="12" Foreground="{StaticResource Aqua}" HorizontalAlignment="Left" ToolTip="查看本轮较早的消息，也可以使用滚轮"/>
     <TextBlock x:Name="MessageCount" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#A0C9D5"/>
     <Button x:Name="Later" Content="下翻 ↓" Padding="9,1" FontSize="12" Foreground="{StaticResource Aqua}" HorizontalAlignment="Right" ToolTip="查看本轮较新的消息"/>
    </Grid>
-   <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Hidden" MaxHeight="218" Margin="0,16,0,7" Focusable="False">
-    <StackPanel x:Name="Feed"/>
-   </ScrollViewer>
-   <TextBlock x:Name="Notice" FontSize="13" Foreground="#FF959A" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
-   <Grid x:Name="Composer" Height="44" Margin="0,2,0,0">
-    <Grid x:Name="InputPlate" Margin="0,0,87,0" Background="#0F2630">
-     <Border BorderThickness="0,0,0,1" BorderBrush="#8A56E5F8"/>
-     <TextBlock x:Name="Hint" IsHitTestVisible="False" Text="输入回复…" FontSize="14" Foreground="#88B3C0" Margin="12,0" VerticalAlignment="Center"/>
+     <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Hidden" MaxHeight="358" Focusable="False" Background="Transparent" Effect="{StaticResource Contrast}">
+      <StackPanel x:Name="Feed"/>
+     </ScrollViewer>
+    </StackPanel>
+   </Grid>
+   <TextBlock x:Name="Notice" FontSize="13" Foreground="#FFAEA0" Background="#CC351622" Padding="8,5" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
+   <Grid x:Name="Composer" Height="45" Margin="0,5,0,0">
+    <Grid x:Name="InputPlate" Margin="0,0,98,0">
+     <Grid.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Color="#05151F" Offset="0"/><GradientStop Color="#092934" Offset="1"/>
+     </LinearGradientBrush></Grid.Background>
+     <Border BorderThickness="0,0,0,1" BorderBrush="#389098"/>
+     <StackPanel x:Name="Hint" Orientation="Horizontal" VerticalAlignment="Center" IsHitTestVisible="False" Margin="12,0,0,0">
+      <Border Width="2" Height="17" Background="{StaticResource Aqua}" Margin="0,0,10,0"/>
+      <TextBlock Text="输入回复…" FontSize="14" Foreground="#B5D8E2"/>
+     </StackPanel>
+     <TextBlock x:Name="EnterHint" Text="Enter ↵" Margin="0,0,12,0" FontFamily="Consolas" FontSize="13" Foreground="#94B7C5" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
      <TextBox x:Name="Input" MaxLength="500" Padding="10,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" Foreground="#DCFAFF" CaretBrush="Cyan" FontSize="15" IsUndoEnabled="False"/>
     </Grid>
-    <Path Data="M0,0 H80 V34 L70,44 H0 Z" Fill="#081620" HorizontalAlignment="Right" IsHitTestVisible="False"/>
-    <Button x:Name="Send" Width="80" HorizontalAlignment="Right" ToolTip="发送  Enter 或 Ctrl + Enter">
-     <Grid Width="80" Height="44">
-      <Path Data="M0,0 H80 V34 L70,44 H0 Z" Fill="{StaticResource Aqua}"/>
+    <Button x:Name="Send" Width="90" HorizontalAlignment="Right" ToolTip="发送  Enter 或 Ctrl + Enter" Opacity="1">
+     <Grid Width="90" Height="45">
+      <Path Data="M0.5 .5H89.5V34L79 44.5H.5Z" StrokeThickness="1">
+       <Path.Style><Style TargetType="Path">
+        <Setter Property="Fill" Value="#166159"/><Setter Property="Stroke" Value="#68FFD1"/>
+        <Style.Triggers><Trigger Property="IsEnabled" Value="False">
+         <Setter Property="Fill" Value="#113D3B"/><Setter Property="Stroke" Value="#488D80"/>
+        </Trigger></Style.Triggers>
+       </Style></Path.Style>
+      </Path>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-       <TextBlock x:Name="SendLabel" FontSize="14" FontWeight="Bold" Foreground="#092530" Text="发送"/>
-       <Path Margin="6,0,0,0" VerticalAlignment="Center" Stroke="#092530" StrokeThickness="1.8" Data="M0,7 H13 M7,1 L13,7 7,13"/>
+       <TextBlock x:Name="SendLabel" FontSize="14" FontWeight="Bold" Foreground="#ADFFDE" Text="发送"/>
+       <Path Margin="7,0,0,0" VerticalAlignment="Center" Stroke="#93FFD1" StrokeThickness="1.5" Data="M0 7H15 M8 0L15 7 8 14"/>
       </StackPanel>
      </Grid>
     </Button>
    </Grid>
-   <Grid x:Name="Footer" Margin="0,11,0,0">
-    <TextBlock x:Name="Foot" Foreground="#92AAB8" FontSize="11.5" Text="Enter 发送"/>
-    <TextBlock x:Name="Counter" Foreground="#8DADBE" FontSize="11.5" HorizontalAlignment="Right" Text="60 秒后清空"/>
+   <Grid x:Name="Footer" Height="18" Margin="0,9,0,0" Effect="{StaticResource Contrast}">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Path Stroke="#A1E5E5" StrokeThickness="1.1" Data="M7 1A6 6 0 1 0 7.01 1M7 4V7L10 9" VerticalAlignment="Center"/>
+    <Grid Grid.Column="1" Height="1.5" Margin="10,0" Background="#58497783">
+     <Border x:Name="Progress" RenderTransformOrigin="0,0" Background="#7FCAC9"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
+    </Grid>
+    <TextBlock x:Name="Counter" Grid.Column="2" VerticalAlignment="Center" Foreground="#9FE4E3" FontFamily="Consolas" FontSize="13" Text="60 s"/>
    </Grid>
   </StackPanel>
-  <Border Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="380" Background="#254454"/>
-  <Border x:Name="Progress" Height="2" VerticalAlignment="Bottom" HorizontalAlignment="Left" Width="380" Background="#55F3FF"/>
-  <Path Data="M0,33 L17,16 V0" Stroke="#55F3FF" StrokeThickness="2" VerticalAlignment="Bottom" HorizontalAlignment="Right"/>
   </Grid>
  </Grid>
 </Window>

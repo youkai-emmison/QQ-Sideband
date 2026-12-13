@@ -43,9 +43,9 @@ internal sealed class Session {
         Touch();
     }
     public DateTime Activity=DateTime.UtcNow;
-    public readonly List<Tuple<string,bool>> Lines=new List<Tuple<string,bool>>();
-    public void Add(string text,bool mine=false) {
-        Lines.Add(Tuple.Create(text,mine));
+    public readonly List<ChatLine> Lines=new List<ChatLine>();
+    public void Add(string text,bool mine=false,string time=null) {
+        Lines.Add(new ChatLine(text,mine,time));
         if(Lines.Count>30) Lines.RemoveAt(0);
         Touch();
     }
@@ -102,7 +102,10 @@ internal sealed partial class App {
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             var hud=new App();
             hud.Init();
-            if(args.Contains("--test-ui")) {hud.CheckUI();return 0;}
+            if(args.Contains("--test-ui")) {
+                try {hud.CheckUI();return 0;}
+                catch(Exception ex){Console.WriteLine("FAIL "+ex.GetType().Name+" "+ex.Message);return 1;}
+            }
             if(preview) {hud.Render();return 0;}
             using(var wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QQ-Sideband-Show")){
                 hud.Start(wake);
@@ -149,7 +152,7 @@ internal sealed partial class App {
             if(rendering||active==null)return;
             active.Draft=input.Text;
             active.Touch();
-            Text("Hint").Visibility=input.Text.Length==0?Visibility.Visible:Visibility.Hidden;
+            UpdateHint();
             Btn("Send").IsEnabled=active.CanSubmit;
             if(!active.Busy) {
                 active.Error=active.Blocked?Delivery.Unconfirmed.Error:"";
@@ -160,7 +163,6 @@ internal sealed partial class App {
         };
         window.SizeChanged+=(s,e)=>Position();
         Get<Grid>("Header").MouseLeftButtonDown+=DragPanel;
-        Get<Grid>("Identity").MouseLeftButtonDown+=DragPanel;
     }
     void Start(EventWaitHandle wake) {
         anchor=ReadPosition(PositionFile);
@@ -287,14 +289,16 @@ internal sealed partial class App {
     void ResetPanel() {
         StopMotion();
         input.Clear();Get<StackPanel>("Feed").Children.Clear();
-        Text("Contact").Text="";Text("Contact").ToolTip=null;Text("Notice").Text="";
+        Text("Contact").Text="";header.ToolTip=null;input.ToolTip=null;Text("Notice").Text="";
     }
     void Tabs() {
         var b=Btn("Next");
         b.Visibility=sessions.Count>1?Visibility.Visible:Visibility.Collapsed;
         int pending=sessions.Values.Sum(x=>x.Pending);
-        b.Content=pending>0?$"{sessions.Count} 会话 · {pending} 未读  ›":sessions.Count+" 个会话  ›";
-        b.Foreground=Color(pending>0?"#60FAFF":"#8BB5C1");
+        Text("SessionCount").Text=sessions.Count+" 会话";
+        Get<Border>("Badge").Visibility=pending>0?Visibility.Visible:Visibility.Collapsed;
+        Text("Unread").Text=pending>99?"99+":pending.ToString();
+        b.ToolTip=$"切换会话 · 其他会话 {pending} 条未读";
     }
     void UpdateScrollNav() {
         var scroll=Get<ScrollViewer>("Scroll");
@@ -317,33 +321,24 @@ internal sealed partial class App {
         bool switched=active!=s;
         active=s;s.Pending=0;
         rendering=true;
-        Text("Contact").Text=s.Row.Name;Text("Contact").ToolTip=s.Row.Name;
-        Text("Caption").Text=s.Demo?"QQ  模拟消息":"QQ  新消息";
-        Text("Channel").Text=s.Demo?"SIDEBAND   /   DEMO":s.Row.Peer>0?
-            (s.Row.Group?"GROUP   /   ":"QQ   /   ")+s.Row.Peer : s.Row.InTray?"SIDEBAND   /   TRAY":"SIDEBAND   /   QQ";
-        Text("Clock").Text=DateTime.Now.ToString("HH:mm");
-        Text("Foot").Text=s.Demo?"本地演示 · Enter 模拟发送":"Enter 发送 · QQ 后台回复";
+        Text("Caption").Text=s.Demo?"QQ  模拟":"QQ";
+        Text("Contact").Text=s.Row.Name;
+        Text("Contact").Visibility=s.Lines.Last().Mine?Visibility.Visible:Visibility.Collapsed;
+        string peer=s.Row.Peer>0?(s.Row.Group?"群 ":"QQ ")+s.Row.Peer:s.Row.InTray?"托盘监听":"窗口监听";
+        header.ToolTip=s.Demo?"本地模拟消息 · 按住拖动":s.Row.Name+" · "+peer+" · 按住拖动";
+        input.ToolTip=s.Demo?"本地演示，不发送真实消息":"回复 "+s.Row.Name+" · "+peer;
         Text("Notice").Text=s.Error;
         Text("Notice").Visibility=s.Error==""?Visibility.Collapsed:Visibility.Visible;
         Text("SendLabel").Text=s.Busy?"核对中":"发送";
         Btn("Dismiss").IsEnabled=Btn("Next").IsEnabled=!s.Busy;
         input.IsReadOnly=s.Busy;
         if(input.Text!=s.Draft){input.Text=s.Draft;input.CaretIndex=input.Text.Length;}
-        Text("Hint").Visibility=s.Draft.Length==0?Visibility.Visible:Visibility.Hidden;
+        UpdateHint();
         Btn("Send").IsEnabled=s.CanSubmit;
         Tabs();Countdown();
         var scroll=Get<ScrollViewer>("Scroll");
         bool reviewing=!switched && incoming && scroll.VerticalOffset<scroll.ScrollableHeight-1;
-        var feed=Get<StackPanel>("Feed");feed.Children.Clear();
-        foreach(var line in s.Lines) {
-            bool me=line.Item2;
-            var accent=Color(me?"#FF6778":"#57F2FF");
-            var txt=new TextBlock{Text=line.Item1,TextWrapping=TextWrapping.Wrap,FontSize=16,
-                LineHeight=25,LineStackingStrategy=LineStackingStrategy.BlockLineHeight,Foreground=Color(me?"#FFB1B8":"#93FAFF")};
-            feed.Children.Add(new Border{Child=txt,BorderThickness=new Thickness(me?0:2,0,me?2:0,0),
-                BorderBrush=accent,Padding=new Thickness(12,7,12,8),Background=Color(me?"#291C29":"#0D222E"),
-                Margin=new Thickness(me?34:0,0,me?0:16,7),HorizontalAlignment=me?HorizontalAlignment.Right:HorizontalAlignment.Left});
-        }
+        SyncFeed(s,switched);
         if(!reviewing)scroll.ScrollToEnd();
         UpdateScrollNav();
         rendering=false;
@@ -360,8 +355,8 @@ internal sealed partial class App {
     void Countdown(){
         if(active==null)return;
         double n=active.Keep?60:Math.Max(0,Math.Min(60,active.Left));
-        Get<Border>("Progress").Width=380*n/60;
-        Text("Counter").Text=active.Keep?"暂停清空":Math.Ceiling(n)+" 秒后清空";
+        ((ScaleTransform)Get<Border>("Progress").RenderTransform).ScaleX=n/60;
+        Text("Counter").Text=active.Keep?"暂停清空":Math.Ceiling(n)+" s";
     }
     static bool SendKey(Key key,ModifierKeys modifiers,bool composing) =>
         !composing && key==Key.Enter && (modifiers==ModifierKeys.None || modifiers==ModifierKeys.Control);
@@ -438,7 +433,7 @@ internal sealed partial class App {
         reset.Click+=(a,b)=>{RememberPosition(null);if(active==null)Demo();};
         DockPanel.SetDock(reset,Dock.Right);
         placement.Children.Add(reset);
-        placement.Children.Add(new TextBlock{Text="拖动标题或头像，松开自动保存",VerticalAlignment=VerticalAlignment.Center});
+        placement.Children.Add(new TextBlock{Text="拖动标题、姓名或收发图标，松开自动保存",VerticalAlignment=VerticalAlignment.Center,FontSize=12});
         panel.Children.Add(placement);
         panel.Children.Add(new TextBlock{Text="显示哪些会话",FontSize=16,FontWeight=FontWeights.Bold});
         panel.Children.Add(new TextBlock{Text="留空接收全部。每行填一个会话名。本机接口模式也可填 QQ 号或群号。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,8,0,10)});
@@ -485,12 +480,12 @@ internal sealed partial class App {
         End(active);
         Verify(input.Text=="draft" && active.Demo,"restore draft");
         Btn("Send").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Verify(active.Lines.Count==2 && active.Lines.Last().Item2 && input.Text=="","local button reply");
+        Verify(active.Lines.Count==2 && active.Lines.Last().Mine && input.Text=="","local button reply");
         input.Text="本地回车测试";
         var enter=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(input),Environment.TickCount,Key.Enter)
             {RoutedEvent=Keyboard.PreviewKeyDownEvent};
         input.RaiseEvent(enter);
-        Verify(enter.Handled && active.Lines.Count==3 && active.Lines.Last().Item1=="本地回车测试" &&
+        Verify(enter.Handled && active.Lines.Count==3 && active.Lines.Last().Text=="本地回车测试" &&
             input.Text=="","local Enter reply");
         Btn("Send").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Verify(active.Lines.Count==3,"ignore duplicate submit after draft is cleared");
@@ -501,6 +496,7 @@ internal sealed partial class App {
         Verify(Parse("A\n B \nA").SetEquals(new[]{"A","B"}) && Parse("").Count==0,"filters");
         End(active);
         CheckConcurrentChats(Verify);
+        CheckFloating(Verify);
         var slider=AddTransparency(new StackPanel());
         var root=Get<Grid>("Root");
         Verify(backdropFill.Opacity==1 && slider.Value==0,"original style by default");
@@ -525,7 +521,7 @@ internal sealed partial class App {
         Verify(surface.Opacity==0 && lights.Drawing.Children.Count>0,"lock signal before showing content");
         MotionFrame(288);
         Verify(surface.Clip.Bounds.Height>0 && surface.Clip.Bounds.Height<surface.ActualHeight,"open from local center");
-        var label=(TextBlock)((Border)feed.Children[0]).Child;
+        var label=MessageAt(0).Body;
         MotionFrame(685);
         var gradient=(LinearGradientBrush)label.OpacityMask;
         Verify(gradient.GradientStops.Count>=4 && gradient.GradientStops[0].Color.A>gradient.GradientStops[2].Color.A,"line-by-line reveal");
@@ -556,12 +552,15 @@ internal sealed partial class App {
         } finally {File.Delete(temp);}
     }
     void Render() {
-        Demo();
-        StopMotion();
-        active.Add("看得到，等我两分钟。",true);
-        active.Add("好，我在霓虹灯牌旁边等你。");
-        active.Draft="马上到！";Select(active);
-        Text("Clock").Text="22:07";
+        var sample=new Session{Row=new Row{Name="NANA"}};
+        sample.Add("我到天台了。\n你那边能看到流星雨吗？",false,"22:41");
+        sample.Add("看得到，等我两分钟。",true,"22:42");
+        sample.Add("好，我在霓虹灯牌旁边等你。",false,"22:42");
+        sessions.Add(sample.Row.Key,sample);
+        sessions.Add("preview",new Session{Pending=3});
+        Select(sample);StopMotion();
+        sample.Activity=DateTime.UtcNow.AddSeconds(-15);Countdown();
+        window.Background=Color("#09192A");
         window.UpdateLayout();
         var bmp=new RenderTargetBitmap((int)window.ActualWidth*2,(int)Math.Ceiling(window.ActualHeight)*2,192,192,PixelFormats.Pbgra32);
         bmp.Render(window);
