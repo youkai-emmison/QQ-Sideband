@@ -53,6 +53,9 @@ internal static class Tests {
         Console.WriteLine("PASS "+title);
     }
     public static int Run(){
+        Assert(QQ.ValidText("中文标点，OK 👍") && QQ.ValidText(new string('a',500)),"Unicode single-line reply");
+        Assert(!QQ.ValidText(" ") && !QQ.ValidText("a\rb") && !QQ.ValidText("a\nb") &&
+            !QQ.ValidText("a\u2028b") && !QQ.ValidText(new string('a',501)),"reject invalid replies");
         var c=new Changes();
         Row Test(string msg,string badge="1条未读")=>new Row{Name="test",Preview=msg,Badge=badge,Time=DateTime.Now.ToString("HH:mm")};
         int Count(params Row[] rs)=>c.Update(rs.ToList()).Count;

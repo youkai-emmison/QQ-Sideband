@@ -77,7 +77,7 @@
      <TextBox x:Name="Input" MaxLength="500" Padding="10,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" Foreground="#DCFAFF" CaretBrush="Cyan" FontSize="15" IsUndoEnabled="False"/>
     </Grid>
     <Path Data="M0,0 H80 V34 L70,44 H0 Z" Fill="#081620" HorizontalAlignment="Right" IsHitTestVisible="False"/>
-    <Button x:Name="Send" Width="80" HorizontalAlignment="Right" ToolTip="发送  Ctrl + Enter">
+    <Button x:Name="Send" Width="80" HorizontalAlignment="Right" ToolTip="发送  Enter 或 Ctrl + Enter">
      <Grid Width="80" Height="44">
       <Path Data="M0,0 H80 V34 L70,44 H0 Z" Fill="{StaticResource Aqua}"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -88,7 +88,7 @@
     </Button>
    </Grid>
    <Grid x:Name="Footer" Margin="0,11,0,0">
-    <TextBlock x:Name="Foot" Foreground="#92AAB8" FontSize="11.5" Text="Ctrl + Enter 发送"/>
+    <TextBlock x:Name="Foot" Foreground="#92AAB8" FontSize="11.5" Text="Enter 发送"/>
     <TextBlock x:Name="Counter" Foreground="#8DADBE" FontSize="11.5" HorizontalAlignment="Right" Text="60 秒后清空"/>
    </Grid>
   </StackPanel>

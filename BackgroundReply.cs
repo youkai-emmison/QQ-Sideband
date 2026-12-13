@@ -1,0 +1,164 @@
+using System;
+using System.Linq;
+using System.Threading;
+using System.Runtime.InteropServices;
+using E=System.Windows.Automation.AutomationElement;
+
+namespace Sideband {
+internal static partial class QQ {
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool LockSetForegroundWindow(uint mode);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll",EntryPoint="IsIconic")] internal static extern bool IsMinimized(IntPtr h);
+    [DllImport("user32.dll")] static extern bool ScreenToClient(IntPtr h,ref Point p);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h,out Rect rect);
+    [DllImport("user32.dll",EntryPoint="SendMessageTimeoutW")]
+    static extern IntPtr Dispatch(IntPtr h,uint message,IntPtr wParam,IntPtr lParam,uint flags,uint timeout,out IntPtr result);
+    [StructLayout(LayoutKind.Sequential)] struct Point { public int X,Y; }
+    [StructLayout(LayoutKind.Sequential)] struct Rect { public int Left,Top,Right,Bottom; }
+    const uint Activate=6, SetFocusMessage=7, KillFocusMessage=8, NonClientActivate=0x86,
+        KeyDown=0x100, KeyUp=0x101, Character=0x102, Move=0x200, LeftDown=0x201, LeftUp=0x202;
+    const int Packet=0xE7;
+
+    // Address the QQ client only. Do not move the cursor, change the system focus,
+    // restore a window, use the clipboard or invoke a UIA action that can raise QQ.
+    sealed class Client : IDisposable {
+        readonly IntPtr handle,owner;
+        readonly int pid;
+        readonly bool visible;
+        bool active;
+        public Client(IntPtr h,IntPtr sidebar) {
+            handle=h;
+            owner=sidebar;
+            GetWindowThreadProcessId(h,out pid);
+            visible=IsWindowVisible(h);
+            Require(pid!=0 && Windows().Contains(h),"原来的 QQ 窗口已关闭。");
+            // A minimized Chromium client can restore itself on WM_ACTIVATE.
+            Require(!IsMinimized(h),"QQ 已最小化。请先恢复窗口，再让它留在后台。");
+        }
+        bool SameWindow() {
+            GetWindowThreadProcessId(handle,out int current);
+            return current==pid && GetForegroundWindow()!=handle;
+        }
+        public void Check() {
+            Require(owner!=IntPtr.Zero && GetForegroundWindow()==owner,"侧边栏失去焦点，已停止。");
+            Require(SameWindow() && visible==IsWindowVisible(handle) && !IsMinimized(handle),
+                "QQ 窗口状态变化，已停止。");
+        }
+        // Reserve foreground focus only during short, window-directed input bursts.
+        void Guard(Action action) {
+            Check();
+            Require(LockSetForegroundWindow(1),"无法保留侧边栏焦点，已停止。");
+            try {action();} finally {LockSetForegroundWindow(2);}
+        }
+        void Message(uint type,int key=0,int data=0) {
+            Check();
+            // SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT
+            Require(Dispatch(handle,type,(IntPtr)key,(IntPtr)data,0x22,600,out _)!=IntPtr.Zero,
+                "QQ 没有响应，请检查草稿。");
+        }
+        public void Begin() {
+            Guard(()=>{
+                active=true;
+                Message(NonClientActivate,1);
+                Message(Activate,1);
+                Message(SetFocusMessage);
+            });
+        }
+        public void Dispose() {
+            if(!active)return;
+            active=false;
+            foreach(uint msg in new[]{KillFocusMessage,Activate,NonClientActivate}) {
+                if(!SameWindow())break;
+                Dispatch(handle,msg,IntPtr.Zero,IntPtr.Zero,0x22,250,out _);
+            }
+        }
+        public void Click(E item,Action commit=null) {
+            var info=item.Current;
+            var r=info.BoundingRectangle;
+            Require(info.ProcessId==pid && info.IsEnabled && !r.IsEmpty && r.Width>2 && r.Height>2,
+                "后台控件不可用，请检查 QQ 会话。");
+            var p=new Point{X=(int)(r.X+r.Width/2),Y=(int)(r.Y+r.Height/2)};
+            Require(ScreenToClient(handle,ref p) && GetClientRect(handle,out var area) &&
+                    p.X>=0 && p.Y>=0 && p.X<area.Right && p.Y<area.Bottom && p.X<=32767 && p.Y<=32767,
+                    "QQ 未提供可用的后台控件位置。");
+            int at=p.X | (p.Y<<16);
+            Guard(()=>{
+                Message(Move,0,at);
+                Check();
+                commit?.Invoke();
+                Message(LeftDown,1,at);
+                Message(LeftUp,0,at);
+            });
+        }
+        public void Type(string text) {
+            foreach(char c in text) {
+                Message(KeyDown,Packet,1);
+                Message(Character,c,1);
+                Message(KeyUp,Packet,unchecked((int)0xc0000001));
+            }
+        }
+    }
+
+    internal static bool ValidText(string text) => !string.IsNullOrWhiteSpace(text) && text.Length<=500 &&
+        !text.Any(c=>char.IsControl(c)||c=='\u2028'||c=='\u2029');
+    public static string Reply(Row row,string text,IntPtr sidebar) {
+        bool attempted=false;
+        try {
+            Require(ValidText(text),"仅支持 1 至 500 字单行文字。");
+            using(var client=new Client(row.Window,sidebar)) {
+                client.Check();
+                var target=Target(row);
+                client.Begin();
+                if(!target.Selected) {
+                    client.Click(target.Element);
+                    bool selected=false;
+                    for(int i=0;i<10;i++) {
+                        Thread.Sleep(120);
+                        client.Check();
+                        if(Target(row).Selected){selected=true;break;}
+                    }
+                    Require(selected,"QQ 未切换会话。请让消息列表露出一部分后再试。");
+                    Thread.Sleep(100);
+                }
+                var controls=Controls(row);
+                var edit=controls[0];
+                Require(Has(edit,"is-empty") && string.IsNullOrWhiteSpace(EditorText(edit)),
+                    "QQ 里已有草稿，已保留。");
+                if(!edit.Current.HasKeyboardFocus){
+                    client.Click(edit);
+                    Thread.Sleep(120);
+                }
+                var pair=Controls(row);
+                Require(E.Equals(edit,pair[0]) && Has(pair[0],"is-empty") && edit.Current.HasKeyboardFocus &&
+                    string.IsNullOrWhiteSpace(EditorText(edit)),"无法核对后台输入框，已停止。");
+                client.Check();
+                client.Type(text);
+                for(int i=0;i<10;i++){
+                    Thread.Sleep(85);
+                    if(EditorText(edit)==text && controls[1].Current.IsEnabled)break;
+                }
+                pair=Controls(row);
+                Require(E.Equals(edit,pair[0]) && E.Equals(pair[1],controls[1]) && edit.Current.HasKeyboardFocus &&
+                        !Has(pair[0],"is-empty") && EditorText(edit)==text && pair[1].Current.IsEnabled,
+                        "未能核对文字，请检查 QQ 草稿并让消息列表露出一部分。");
+                // Only one click is permitted, even if the response is slow or ambiguous.
+                client.Click(pair[1],()=>attempted=true);
+                for(int i=0;i<12;i++){
+                    Thread.Sleep(100);
+                    if(string.IsNullOrWhiteSpace(EditorText(edit)))break;
+                }
+                client.Check();
+                var final=Controls(row);
+                Require(Has(final[0],"is-empty") && string.IsNullOrWhiteSpace(EditorText(final[0])),
+                    "未确认发送结果。");
+                return null;
+            }
+        } catch(Exception ex) {
+            if(attempted)return "发送结果未知，请先核对 QQ，勿重复发送。";
+            return ex.GetType()==typeof(InvalidOperationException) && ex.Message.Length<35?
+                ex.Message:"后台回复未完成，请检查会话和草稿。";
+        }
+    }
+}
+}

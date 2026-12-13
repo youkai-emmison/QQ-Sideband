@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
-using System.Threading;
+
 using System.Windows.Automation;
 using E = System.Windows.Automation.AutomationElement;
 
@@ -47,7 +47,7 @@ internal sealed class Changes {
     static int Number(string s) => int.TryParse(Regex.Match(s,@"\d+").Value,out var n)? n:0;
 }
 
-internal static class QQ {
+internal static partial class QQ {
     delegate bool EnumProc(IntPtr window,IntPtr data);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc proc,IntPtr data);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window,out int pid);
@@ -126,31 +126,14 @@ internal static class QQ {
         }
         return rows;
     }
-    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
-    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int cmd);
-    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
-    [DllImport("user32.dll")] static extern uint SendInput(uint count,Input[] data,int size);
-    [StructLayout(LayoutKind.Sequential)] struct Input {public uint type; public Union data;}
-    [StructLayout(LayoutKind.Explicit)] struct Union {
-        [FieldOffset(0)]public Keyboard key;
-        [FieldOffset(0)]public Mouse mouse;
-    }
-    [StructLayout(LayoutKind.Sequential)] struct Keyboard {public ushort vk,scan; public uint flags,time; public UIntPtr extra;}
-    [StructLayout(LayoutKind.Sequential)] struct Mouse {public int x,y; public uint data,flags,time;public UIntPtr extra;}
-    static Input Key(char c,uint flag) => new Input{type=1,data=new Union{key=new Keyboard{scan=c,flags=4|flag}}};
     static void Require(bool ok,string msg) { if(!ok) throw new InvalidOperationException(msg); }
-    static void Front(IntPtr h) => Require(GetForegroundWindow()==h,"QQ 未在前台，已中止。");
     static Row Target(Row row) {
         var matches=Read(row.Window).Where(x=>x.Name==row.Name).ToList();
         Require(matches.Count==1 && matches[0].Id==row.Id,"会话已变化或重名，请在 QQ 中核对。");
         return matches[0];
     }
-    static void Invoke(E el) => ((InvokePattern)el.GetCurrentPattern(InvokePattern.Pattern)).Invoke();
     static E[] Controls(Row row) {
-        Front(row.Window);
+
         Require(Target(row).Selected,"QQ 当前会话不匹配。");
         var root=E.FromHandle(row.Window);
         using(Request(TreeScope.Element).Activate()){
@@ -168,42 +151,6 @@ internal static class QQ {
         using(Request(TreeScope.Element).Activate()) {
             return string.Concat(editor.FindAll(TreeScope.Descendants,new PropertyCondition(E.ControlTypeProperty,ControlType.Text))
                 .Cast<E>().Where(x=>!Has(x,"ProseMirror-trailingBreak")).Select(x=>x.Cached.Name));
-        }
-    }
-    // Only called for a user's explicit Send. Never retry an attempted send.
-    public static string Reply(Row row,string text) {
-        bool invoked=false;
-        try {
-            Require(text.Length>0 && text.Length<=500 && !text.Any(char.IsControl),"仅支持 1 至 500 字单行文字。");
-            Require(Windows().Contains(row.Window),"请打开原来的 QQ 主窗口。");
-            var h=row.Window;
-            if(!IsWindowVisible(h)||IsIconic(h)) { ShowWindowAsync(h,9); Thread.Sleep(240); }
-            SetForegroundWindow(h); Thread.Sleep(180); Front(h);
-            var target=Target(row);
-            if(!target.Selected) { Front(h); Invoke(target.Element); Thread.Sleep(420); }
-            var edit=Controls(row)[0];
-            Require(Has(edit,"is-empty") && string.IsNullOrWhiteSpace(EditorText(edit)),"QQ 里已有草稿，请先处理。");
-            edit.SetFocus(); Thread.Sleep(140);
-            var pair=Controls(row);
-            Require(E.Equals(edit,pair[0]) && Has(pair[0],"is-empty") && E.Equals(edit,E.FocusedElement),
-                "无法确认输入焦点，请在 QQ 中回复。");
-            var input=text.SelectMany(c=>new[]{Key(c,0),Key(c,2)}).ToArray();
-            Front(h);
-            Require(!new[]{16,17,18,91,92}.Any(key=>GetAsyncKeyState(key)<0),"请松开快捷键后重新发送。");
-            Require(SendInput((uint)input.Length,input,Marshal.SizeOf(typeof(Input)))==input.Length,"输入未完成，请检查 QQ 草稿。");
-            Thread.Sleep(300);
-            pair=Controls(row);
-            Require(E.Equals(edit,pair[0]) && EditorText(edit)==text && E.Equals(edit,E.FocusedElement),
-                "内容校验未通过，请检查 QQ 草稿。");
-            Front(h);
-            invoked=true;
-            Invoke(pair[1]); Thread.Sleep(350);
-            Require(Has(Controls(row)[0],"is-empty"),"请在 QQ 中核对发送结果。");
-            return null;
-        } catch(Exception ex) {
-            if(invoked) return "发送结果未知，请在 QQ 中核对，勿重复发送。";
-            return ex.GetType()==typeof(InvalidOperationException) && ex.Message.Length<35 ?
-                ex.Message : "未能发送，请在 QQ 中检查会话和草稿。";
         }
     }
 }

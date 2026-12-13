@@ -87,11 +87,21 @@ internal sealed partial class App {
         Btn("Dismiss").Click+=(s,e)=>End(active);
         Btn("Settings").Click+=(s,e)=>Options();
         Btn("Next").Click+=(s,e)=>Cycle();
-        Btn("Send").Click+=async(s,e)=>await Send();
-        window.PreviewKeyDown+=async(s,e)=>{
+        Btn("Send").Click+=async(s,e)=>{input.Focus();await Send();};
+        bool composing=false;
+        TextCompositionManager.AddPreviewTextInputStartHandler(input,(s,e)=>composing=true);
+        input.AddHandler(TextCompositionManager.PreviewTextInputEvent,
+            new TextCompositionEventHandler((s,e)=>composing=false),true);
+        input.LostKeyboardFocus+=(s,e)=>composing=false;
+        input.PreviewKeyDown+=async(s,e)=>{
+            if(!SendKey(e.Key,Keyboard.Modifiers,composing))return;
+            e.Handled=true;
+            if(!e.IsRepeat)await Send();
+        };
+        window.PreviewKeyDown+=(s,e)=>{
             active?.Touch();
+            if(composing || e.Key==Key.ImeProcessed)return;
             if(e.Key==Key.Escape && active!=null&&!active.Busy){e.Handled=true;End(active);}
-            if(e.Key==Key.Enter && Keyboard.Modifiers==ModifierKeys.Control){e.Handled=true;await Send();}
         };
         window.PreviewMouseDown+=(s,e)=>active?.Touch();
         window.PreviewMouseWheel+=(s,e)=>active?.Touch();
@@ -157,17 +167,20 @@ internal sealed partial class App {
         scanning=true;
         lastScan=DateTime.UtcNow;
         int token=epoch;
+        bool minimized=false;
         try {
             var rows=await Task.Run(()=>{
                 var all=new List<Row>();
                 foreach(var handle in QQ.Windows()) {
+                    minimized|=QQ.IsMinimized(handle);
                     try {all.AddRange(QQ.Read(handle));}
                     catch(System.Windows.Automation.ElementNotAvailableException) { }
                 }
                 return all;
             });
             if(token!=epoch||stopped)return;
-            state=rows.Count==0?"未读到列表，请展开 QQ 消息页":$"监听中 · 可见会话 {rows.Count} 个";
+            state=rows.Count>0 ? $"监听中 · 可见会话 {rows.Count} 个" :
+                minimized ? "QQ 已最小化，请恢复消息列表" : "未读到列表，请展开 QQ 消息页";
             icon.Text="Sideband · "+state;
             foreach(var row in changes.Update(rows).AsEnumerable().Reverse())
                 if(names.Count==0||names.Contains(row.Name))Receive(row);
@@ -229,7 +242,7 @@ internal sealed partial class App {
         Text("Caption").Text=s.Demo?"QQ  模拟消息":"QQ  新消息";
         Text("Channel").Text=s.Demo?"SIDEBAND   /   DEMO":"SIDEBAND   /   QQ";
         Text("Clock").Text=DateTime.Now.ToString("HH:mm");
-        Text("Foot").Text=s.Demo?"本地演示 · 回复不会发出":"Ctrl + Enter 发送 · 会短暂切到 QQ";
+        Text("Foot").Text=s.Demo?"本地演示 · Enter 模拟发送":"Enter 发送 · QQ 后台回复";
         Text("Notice").Text=s.Error;
         Text("Notice").Visibility=s.Error==""?Visibility.Collapsed:Visibility.Visible;
         Text("SendLabel").Text=s.Busy?"核对中":"发送";
@@ -267,12 +280,17 @@ internal sealed partial class App {
         Get<Border>("Progress").Width=380*n/60;
         Text("Counter").Text=active.Keep?"暂停清空":Math.Ceiling(n)+" 秒后清空";
     }
+    static bool SendKey(Key key,ModifierKeys modifiers,bool composing) =>
+        !composing && key==Key.Enter && (modifiers==ModifierKeys.None || modifiers==ModifierKeys.Control);
     async Task Send() {
         var s=active;
         if(s==null||sessions.Values.Any(x=>x.Busy)||string.IsNullOrWhiteSpace(s.Draft))return;
         string text=s.Draft.Trim();
+        if(!QQ.ValidText(text)){s.Error="仅支持 1 至 500 字单行文字。";Select(s);return;}
         s.Error="";s.Busy=true;Select(s);
-        string error=s.Demo?null:await Task.Run(()=>QQ.Reply(s.Row,text));
+        var recipient=s.Row;
+        var sidebar=new System.Windows.Interop.WindowInteropHelper(window).Handle;
+        string error=s.Demo?null:await Task.Run(()=>QQ.Reply(recipient,text,sidebar));
         s.Busy=false;
         if(!sessions.ContainsValue(s))return;
         if(error==null){s.Add(text,true);s.Draft="";}else s.Error=error;
@@ -368,6 +386,9 @@ internal sealed partial class App {
         }
         Demo();
         Verify(window.IsVisible && active.Demo && active.Lines.Count==1,"new session");
+        Verify(SendKey(Key.Enter,ModifierKeys.None,false) && SendKey(Key.Enter,ModifierKeys.Control,false),"Enter and Ctrl+Enter");
+        Verify(!SendKey(Key.Enter,ModifierKeys.None,true) && !SendKey(Key.ImeProcessed,ModifierKeys.None,false)
+            && !SendKey(Key.Enter,ModifierKeys.Shift,false),"protect IME and other modifiers");
         input.Text="draft";
         Receive(new Row{Name="second",Preview="hello"});
         Verify(active.Demo && sessions.Count==2 && active.Draft=="draft","preserve draft on incoming");
@@ -375,8 +396,16 @@ internal sealed partial class App {
         Verify(input.Text=="" && active.Row.Name=="second","separate inputs");
         End(active);
         Verify(input.Text=="draft" && active.Demo,"restore draft");
-        Send().GetAwaiter().GetResult();
-        Verify(active.Lines.Count==2 && active.Lines.Last().Item2 && input.Text=="","local reply");
+        Btn("Send").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Verify(active.Lines.Count==2 && active.Lines.Last().Item2 && input.Text=="","local button reply");
+        input.Text="本地回车测试";
+        var enter=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(input),Environment.TickCount,Key.Enter)
+            {RoutedEvent=Keyboard.PreviewKeyDownEvent};
+        input.RaiseEvent(enter);
+        Verify(enter.Handled && active.Lines.Count==3 && active.Lines.Last().Item1=="本地回车测试" &&
+            input.Text=="","local Enter reply");
+        Btn("Send").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Verify(active.Lines.Count==3,"ignore duplicate submit after draft is cleared");
         End(active);
         Verify(active==null && !window.IsVisible && sessions.Count==0,"close");
         Demo();
