@@ -61,11 +61,11 @@ internal static partial class QQ {
         public void Begin() {
             Guard(()=>{
                 active=true;
-                // Do not send activation messages to a tray window, even temporarily.
-                if(visible) {
-                    Message(NonClientActivate,1);
-                    Message(Activate,1);
-                }
+                // After closing to tray QQ can keep its internal focus on the title-bar
+                // close button. WM_SETFOCUS alone does not reactivate the web editor.
+                // Notify the non-minimized client while the sidebar owns the foreground.
+                Message(NonClientActivate,1);
+                Message(Activate,1);
                 Message(SetFocusMessage);
             });
             if(!visible)Thread.Sleep(120);
@@ -74,7 +74,7 @@ internal static partial class QQ {
         public void Dispose() {
             if(!active)return;
             active=false;
-            foreach(uint msg in visible ? new[]{KillFocusMessage,Activate,NonClientActivate} : new[]{KillFocusMessage}) {
+            foreach(uint msg in new[]{KillFocusMessage,Activate,NonClientActivate}) {
                 if(!SameWindow() || IsMinimized(handle) || visible!=IsWindowVisible(handle))break;
                 Dispatch(handle,msg,IntPtr.Zero,IntPtr.Zero,0x22,250,out _);
             }
@@ -147,13 +147,21 @@ internal static partial class QQ {
                 var edit=controls[0];
                 Require(Has(edit,"is-empty") && string.IsNullOrWhiteSpace(EditorText(edit)),
                     "QQ 里已有草稿，已保留。");
-                if(!edit.Current.HasKeyboardFocus){
+                if(!edit.Current.HasKeyboardFocus) {
                     client.Click(edit);
-                    Thread.Sleep(120);
+                    // The hidden renderer can publish its focus change a few frames late.
+                    for(int i=0;i<10;i++) {
+                        Thread.Sleep(80);
+                        client.Check();
+                        if(edit.Current.HasKeyboardFocus)break;
+                    }
                 }
                 var pair=Controls(row);
-                Require(E.Equals(edit,pair[0]) && Has(pair[0],"is-empty") && edit.Current.HasKeyboardFocus &&
-                    string.IsNullOrWhiteSpace(EditorText(edit)),"无法核对后台输入框，已停止。");
+                Require(E.Equals(edit,pair[0]) && E.Equals(controls[1],pair[1]),
+                    "QQ 输入框或发送按钮已变化，未输入。");
+                Require(Has(pair[0],"is-empty") && string.IsNullOrWhiteSpace(EditorText(edit)),
+                    "QQ 输入框已有内容，未覆盖草稿。");
+                Require(edit.Current.HasKeyboardFocus,"QQ 输入框未获得焦点，未输入。");
                 client.Check();
                 client.Type(text);
                 for(int i=0;i<10;i++){
