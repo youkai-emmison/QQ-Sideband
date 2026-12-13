@@ -22,7 +22,7 @@ internal static partial class QQ {
     const int Packet=0xE7;
 
     // Address the QQ client only. Do not move the cursor, change the system focus,
-    // restore a window, use the clipboard or invoke a UIA action that can raise QQ.
+    // restore a window or use the clipboard.
     sealed class Client : IDisposable {
         readonly IntPtr handle,owner;
         readonly int pid;
@@ -41,10 +41,10 @@ internal static partial class QQ {
             GetWindowThreadProcessId(handle,out int current);
             return current==pid && GetForegroundWindow()!=handle;
         }
+        public bool SameSource => SameWindow() && visible==IsWindowVisible(handle) && !IsMinimized(handle);
         public void Check() {
             Require(owner!=IntPtr.Zero && GetForegroundWindow()==owner,"侧边栏失去焦点，已停止。");
-            Require(SameWindow() && visible==IsWindowVisible(handle) && !IsMinimized(handle),
-                "QQ 窗口状态变化，已停止。");
+            Require(SameSource,"QQ 窗口状态变化，已停止。");
         }
         // Reserve foreground focus only during short, window-directed input bursts.
         void Guard(Action action) {
@@ -78,6 +78,22 @@ internal static partial class QQ {
                 if(!SameWindow() || IsMinimized(handle) || visible!=IsWindowVisible(handle))break;
                 Dispatch(handle,msg,IntPtr.Zero,IntPtr.Zero,0x22,250,out _);
             }
+        }
+        // A hidden renderer can accept text but ignore window-relative clicks.
+        // Invoke the exact validated control. Never fall back after issuing Invoke.
+        public void ActivateControl(E item,string expected,Action commit=null) {
+            var info=item.Current;
+            Require(info.ProcessId==pid && info.IsEnabled && Has(item,expected),
+                "后台控件已变化，已停止。");
+            if(visible || !item.TryGetCurrentPattern(InvokePattern.Pattern,out var action)) {
+                Click(item,commit);
+                return;
+            }
+            Guard(()=>{
+                commit?.Invoke();
+                ((InvokePattern)action).Invoke();
+            });
+            Check();
         }
         public void Click(E item,Action commit=null) {
             var info=item.Current;
@@ -124,16 +140,40 @@ internal static partial class QQ {
 
     internal static bool ValidText(string text) => !string.IsNullOrWhiteSpace(text) && text.Length<=500 &&
         !text.Any(c=>char.IsControl(c)||c=='\u2028'||c=='\u2029');
+
+    // After submission focus may move and QQ may replace the editor. Only read
+    // freshly resolved controls. No keystrokes, clicks or resubmission here.
+    static bool MatchesSubmission(Row row,string text,string previous) {
+        var updated=Target(row);
+        if(!updated.Selected)return false;
+        var current=OutgoingId(updated,text);
+        if(current==null || current==previous)return false;
+        var editor=Controls(row)[0];
+        return Has(editor,"is-empty") && string.IsNullOrWhiteSpace(EditorText(editor));
+    }
+    internal static Delivery VerifySubmission(Func<bool> sameSource,Func<bool> matches,
+                                               Action wait) {
+        for(int i=0;i<15;i++) {
+            wait();
+            if(!sameSource())break;
+            try {
+                if(matches() && sameSource())return Delivery.Accepted;
+            } catch(ElementNotAvailableException) { }
+              catch(COMException) { }
+              catch(InvalidOperationException) { }
+        }
+        return Delivery.Unconfirmed;
+    }
     public static Delivery Reply(Row row,string text,IntPtr sidebar) {
         bool attempted=false;
         try {
             Require(ValidText(text),"仅支持 1 至 500 字单行文字。");
             using(var client=new Client(row.Window,sidebar)) {
                 client.Check();
-                var target=Target(row);
                 client.Begin();
+                var target=Target(row);
                 if(!target.Selected) {
-                    client.Click(target.Element);
+                    client.ActivateControl(target.Element,"recent-contact-item");
                     bool selected=false;
                     for(int i=0;i<10;i++) {
                         Thread.Sleep(120);
@@ -173,21 +213,11 @@ internal static partial class QQ {
                 Require(E.Equals(edit,pair[0]) && E.Equals(pair[1],controls[1]) && edit.Current.HasKeyboardFocus &&
                         !Has(pair[0],"is-empty") && EditorText(edit)==text && pair[1].Current.IsEnabled,
                         "未能核对文字，已停止。请检查 QQ 里的草稿。");
-                // Only one click is permitted, even if the response is slow or ambiguous.
-                client.Click(pair[1],()=>attempted=true);
-                for(int i=0;i<10;i++){
-                    Thread.Sleep(140);
-                    client.Check();
-                    if(!string.IsNullOrWhiteSpace(EditorText(edit)))continue;
-                    var updated=Target(row);
-                    if(!updated.Selected)return Delivery.Unconfirmed;
-                    var current=OutgoingId(updated,text);
-                    if(current==null || current==previous)continue;
-                    var final=Controls(row);
-                    if(Has(final[0],"is-empty") && string.IsNullOrWhiteSpace(EditorText(final[0])))
-                        return Delivery.Accepted;
-                }
-                return Delivery.Unconfirmed;
+                // Only one submit is permitted, even if the response is slow or ambiguous.
+                try {client.ActivateControl(pair[1],"send-msg",()=>attempted=true);}
+                catch(Exception) when(attempted) { /* The action may already have reached QQ. */ }
+                return VerifySubmission(()=>client.SameSource,()=>MatchesSubmission(row,text,previous),
+                    ()=>Thread.Sleep(160));
             }
         } catch(Exception ex) {
             if(attempted)return Delivery.Unconfirmed;

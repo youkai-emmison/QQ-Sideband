@@ -247,6 +247,23 @@ internal static class Tests {
             !friend.Matches(new HashSet<string>{"1111"}),"numeric routing separates groups and friends");
         group.Group=false;group.Account=3333;
         Assert(friend.Key!=group.Key,"separate local accounts");
+        int reads=0;
+        var delayed=QQ.VerifySubmission(()=>true,()=>{
+            reads++;
+            if(reads==1)throw new System.Windows.Automation.ElementNotAvailableException();
+            if(reads==2)throw new InvalidOperationException();
+            return reads==4;
+        },()=>{});
+        Assert(delayed==Delivery.Accepted && reads==4,"verify after editor replacement and delayed outgoing bubble");
+        reads=0;
+        Assert(QQ.VerifySubmission(()=>true,()=>{reads++;return false;},()=>{})==Delivery.Unconfirmed &&
+            reads==15,"missing outgoing evidence stays unconfirmed");
+        reads=0;
+        Assert(QQ.VerifySubmission(()=>false,()=>{reads++;return true;},()=>{})==Delivery.Unconfirmed &&
+            reads==0,"stop verification if window changes");
+        bool sourceOk=true;
+        Assert(QQ.VerifySubmission(()=>sourceOk,()=>{sourceOk=false;return true;},()=>{})==Delivery.Unconfirmed,
+            "reject source change during verification");
         var snapshots=QQ.Windows().SelectMany(h=>QQ.Read(h,snapshot:true)).ToList();
         Assert(snapshots.All(row=>row.Element==null && !string.IsNullOrEmpty(row.Id)),
             "polling keeps identity without live UI automation controls");
