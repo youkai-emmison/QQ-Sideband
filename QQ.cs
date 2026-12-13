@@ -12,9 +12,13 @@ namespace Sideband {
 internal class Row {
     public IntPtr Window;
     public string Name, Time, Preview, Badge, Id;
-    public bool Selected, Muted, Incoming;
+    public bool Selected, Muted, Incoming, InTray;
+    public long Account,Peer;
+    public bool Group;
     public E Element;
-    public string Key => Window.ToString() + "/" + Name;
+    public string Key => Peer>0 ? $"bot/{Account}/{(Group?"g":"p")}/{Peer}" : Window.ToString() + "/" + Name;
+    public bool Matches(HashSet<string> names) => names.Count==0 || names.Contains(Name) ||
+        (Peer>0 && names.Contains(Peer.ToString()));
     public bool FreshTime => Time == DateTime.Now.ToString("HH:mm") || Time == DateTime.Now.ToString("H:mm") ||
         Time == DateTime.Now.AddMinutes(-1).ToString("HH:mm") || Time == "刚刚";
 }
@@ -35,7 +39,9 @@ internal sealed class Changes {
                 stamps[row.Key]=now;
                 if(baseline || row.Preview.Length==0 || !row.FreshTime || row.Preview.StartsWith("[草稿]")) continue;
                 if(row.Selected) {
-                    if(known && now.Item1!=last.Item1 && row.Incoming)result.Add(row);
+                    // Tray sessions can receive unread badges while their message pane is suspended.
+                    if(known && ((now.Item1!=last.Item1 && row.Incoming) ||
+                        (row.InTray && now.Item2>last.Item2)))result.Add(row);
                     continue;
                 }
                 if(row.Badge.Length!=0 && (!known || now.Item1!=last.Item1 || now.Item2>last.Item2)) result.Add(row);
@@ -90,6 +96,7 @@ internal static partial class QQ {
         }
         var rows=new List<Row>();
         if(pane==null) return rows;
+        bool hidden=!IsWindowVisible(h) && !IsMinimized(h);
         using(Request(TreeScope.Subtree).Activate()) {
             foreach(E item in pane.FindAll(TreeScope.Children,Condition.TrueCondition)) {
                 if(!Has(item,"recent-contact-item")) continue;
@@ -107,7 +114,7 @@ internal static partial class QQ {
                     var badgeText=Children(unread).FirstOrDefault(x=>x.Cached.ControlType==ControlType.Text)?.Cached.Name;
                     if(parts.Count>3 && parts.Last()==badgeText)preview=string.Concat(parts.Skip(2).Take(parts.Count-3));
                 }
-                rows.Add(new Row{Window=h, Name=parts[0],Time=parts[1],Preview=preview,Badge=badge,
+                rows.Add(new Row{Window=h, InTray=hidden, Name=parts[0],Time=parts[1],Preview=preview,Badge=badge,
                     Id=string.Join(".",item.GetRuntimeId()),Element=item,Selected=Has(item,"recent-contact-item--selected"),
                     Muted=nodes.Any(x=>Has(x,"no-disturb-icon"))});
             }

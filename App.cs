@@ -16,10 +16,31 @@ using System.Reflection;
 using Microsoft.Win32;
 
 namespace Sideband {
+internal sealed class Delivery {
+    public readonly string Error;
+    Delivery(string error){Error=error;}
+    public static readonly Delivery Accepted=new Delivery("");
+    public static readonly Delivery Unconfirmed=new Delivery("发送结果未知，已保留草稿并锁定本轮相同内容。请先核对 QQ。");
+    public static Delivery Failed(string cause)=>new Delivery(cause);
+}
 internal sealed class Session {
     public Row Row;
     public bool Demo, Busy, New;
     public string Draft="", Error="";
+    readonly HashSet<string> uncertain=new HashSet<string>();
+    static string Fingerprint(string text) {
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+            return Convert.ToBase64String(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(text.Trim())));
+    }
+    public bool CanSubmit=>!Busy && !string.IsNullOrWhiteSpace(Draft) && !Blocked;
+    public bool Blocked=>uncertain.Count!=0 && uncertain.Contains(Fingerprint(Draft));
+    public void Complete(string text,Delivery outcome) {
+        Busy=false;
+        Error=outcome.Error;
+        if(outcome==Delivery.Accepted){Add(text,true);Draft="";}
+        if(outcome==Delivery.Unconfirmed)uncertain.Add(Fingerprint(text));
+        Touch();
+    }
     public DateTime Activity=DateTime.UtcNow;
     public readonly List<Tuple<string,bool>> Lines=new List<Tuple<string,bool>>();
     public void Add(string text,bool mine=false) {
@@ -84,7 +105,7 @@ internal sealed partial class App {
         backdropFill=backdrop.Fill.Clone();
         backdrop.Fill=backdropFill;
         InitMotion();
-        Btn("Dismiss").Click+=(s,e)=>End(active);
+        Btn("Dismiss").Click+=(s,e)=>End(active,true);
         Btn("Settings").Click+=(s,e)=>Options();
         Btn("Next").Click+=(s,e)=>Cycle();
         Btn("Send").Click+=async(s,e)=>{input.Focus();await Send();};
@@ -101,17 +122,22 @@ internal sealed partial class App {
         window.PreviewKeyDown+=(s,e)=>{
             active?.Touch();
             if(composing || e.Key==Key.ImeProcessed)return;
-            if(e.Key==Key.Escape && active!=null&&!active.Busy){e.Handled=true;End(active);}
+            if(e.Key==Key.Escape && active!=null&&!active.Busy){e.Handled=true;End(active,true);}
         };
         window.PreviewMouseDown+=(s,e)=>active?.Touch();
         window.PreviewMouseWheel+=(s,e)=>active?.Touch();
-        window.Closing+=(s,e)=>{if(!stopped){e.Cancel=true;End(active);}};
+        window.Closing+=(s,e)=>{if(!stopped){e.Cancel=true;End(active,true);}};
         input.TextChanged+=(s,e)=>{
             if(rendering||active==null)return;
             active.Draft=input.Text;
             active.Touch();
             Text("Hint").Visibility=input.Text.Length==0?Visibility.Visible:Visibility.Hidden;
-            Btn("Send").IsEnabled=!active.Busy && !string.IsNullOrWhiteSpace(input.Text);
+            Btn("Send").IsEnabled=active.CanSubmit;
+            if(!active.Busy) {
+                active.Error=active.Blocked?Delivery.Unconfirmed.Error:"";
+                Text("Notice").Text=active.Error;
+                Text("Notice").Visibility=active.Error==""?Visibility.Collapsed:Visibility.Visible;
+            }
             Countdown();
         };
         window.SizeChanged+=(s,e)=>Position();
@@ -123,8 +149,8 @@ internal sealed partial class App {
         SystemEvents.DisplaySettingsChanged+=(s,e)=>window.Dispatcher.BeginInvoke(new Action(Position));
         savedTransparency=ReadTransparency(TransparencyFile);
         ApplyTransparency(savedTransparency);
-        try {if(File.Exists(Config)) names=Parse(File.ReadAllText(Config));}
-        catch { MessageBox.Show("无法读取会话筛选配置，请检查文件权限。");Application.Current.Shutdown();return; }
+        try {if(File.Exists(Config)) names=Parse(File.ReadAllText(Config));LoadBridge();}
+        catch { MessageBox.Show("无法读取侧边栏配置，请检查本机设置和文件权限。");Application.Current.Shutdown();return; }
         var menu=new Forms.ContextMenuStrip();
         var status=menu.Items.Add(state);status.Enabled=false;
         menu.Opening+=(s,e)=>status.Text=state;
@@ -137,28 +163,30 @@ internal sealed partial class App {
             state=paused?"已暂停":"正在连接…";
             if(paused)Clear();
             changes.Reset();
+            ConnectBridge();
         };
         menu.Items.Add("退出",null,(s,e)=>{
             if(sessions.Values.Any(x=>x.Busy))return;
-            stopped=true;icon.Visible=false;icon.Dispose();Application.Current.Shutdown();
+            stopped=true;epoch++;bridge?.Dispose();icon.Visible=false;icon.Dispose();Application.Current.Shutdown();
         });
         icon=new Forms.NotifyIcon{Icon=System.Drawing.Icon.ExtractAssociatedIcon(Assembly.GetExecutingAssembly().Location),
             Text="QQ Sideband",Visible=true,ContextMenuStrip=menu};
         icon.DoubleClick+=(s,e)=>Options();
         SystemEvents.SessionSwitch+=(s,e)=>window.Dispatcher.BeginInvoke(new Action(()=>{
-            if(e.Reason==SessionSwitchReason.SessionLock){locked=true;epoch++;Clear();changes.Reset();}
-            if(e.Reason==SessionSwitchReason.SessionUnlock){locked=false;epoch++;}
+            if(e.Reason==SessionSwitchReason.SessionLock){locked=true;epoch++;Clear();changes.Reset();ConnectBridge();}
+            if(e.Reason==SessionSwitchReason.SessionUnlock){locked=false;epoch++;ConnectBridge();}
         }));
         var tick=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(250)};
         tick.Tick+=(s,e)=>{
             if(locked)return;
             if(wake.WaitOne(0))Options();
-            foreach(var session in sessions.Values.Where(x=>x.Expired).ToList())End(session);
+            foreach(var session in sessions.Values.Where(x=>x.Expired).ToList())End(session,true);
             Countdown();
             if(stateLabel!=null) stateLabel.Text=state;
-            if(!paused&&!scanning&&!sessions.Values.Any(x=>x.Busy)&&(DateTime.UtcNow-lastScan).TotalMilliseconds>=1000)Scan();
+            if(!useBridge&&!paused&&!scanning&&!sessions.Values.Any(x=>x.Busy)&&(DateTime.UtcNow-lastScan).TotalMilliseconds>=900)Scan();
         };
         tick.Start();
+        window.Dispatcher.BeginInvoke(new Action(ConnectBridge));
         Demo();
     }
     bool paused;
@@ -179,11 +207,12 @@ internal sealed partial class App {
                 return all;
             });
             if(token!=epoch||stopped)return;
-            state=rows.Count>0 ? $"监听中 · 可见会话 {rows.Count} 个" :
-                minimized ? "QQ 已最小化，请恢复消息列表" : "未读到列表，请展开 QQ 消息页";
+            state=minimized && !rows.Any(r=>r.InTray) ? "QQ 已最小化，请恢复后点 × 收到托盘" :
+                rows.Count>0 ? (rows.Any(r=>r.InTray)?"托盘监听":"窗口监听")+$" · {rows.Count} 个会话" :
+                "未读到列表，请展开 QQ 消息页";
             icon.Text="Sideband · "+state;
             foreach(var row in changes.Update(rows).AsEnumerable().Reverse())
-                if(names.Count==0||names.Contains(row.Name))Receive(row);
+                if(row.Matches(names))Receive(row);
         } catch {state="QQ 界面暂不可用，正在重试";}
         finally { scanning=false; }
     }
@@ -197,6 +226,7 @@ internal sealed partial class App {
         Receive(new Row{Name="弥生",Preview="我到天台了。\n你那边能看到今晚的流星雨吗？"},true);
     }
     void Receive(Row row,bool demo=false) {
+        if(closingMotion)StopMotion();
         if(!demo && active?.Demo==true && !active.Keep) End(active);
         if(!sessions.TryGetValue(row.Key,out var s))sessions[row.Key]=s=new Session{Demo=demo};
         row.Element=null;
@@ -209,13 +239,14 @@ internal sealed partial class App {
         var list=sessions.Values.ToList();
         if(list.Count>1)Select(list[(list.IndexOf(active)+1)%list.Count]);
     }
-    void End(Session s) {
+    void End(Session s,bool animate=false) {
         if(s==null||s.Busy)return;
         sessions.Remove(s.Row.Key);
         s.Lines.Clear();s.Draft="";s.Row.Preview="";
         if(s!=active){Tabs();return;}
         active=null;
         if(sessions.Count>0)Select(sessions.Values.First());
+        else if(animate && window.IsVisible && SystemParameters.ClientAreaAnimation)StartClose();
         else {window.Hide();ResetPanel();}
     }
     void Clear(){sessions.Clear();active=null;window.Hide();ResetPanel();}
@@ -240,7 +271,8 @@ internal sealed partial class App {
         rendering=true;
         Text("Contact").Text=s.Row.Name;Text("Contact").ToolTip=s.Row.Name;
         Text("Caption").Text=s.Demo?"QQ  模拟消息":"QQ  新消息";
-        Text("Channel").Text=s.Demo?"SIDEBAND   /   DEMO":"SIDEBAND   /   QQ";
+        Text("Channel").Text=s.Demo?"SIDEBAND   /   DEMO":s.Row.Peer>0?
+            (s.Row.Group?"GROUP   /   ":"QQ   /   ")+s.Row.Peer : s.Row.InTray?"SIDEBAND   /   TRAY":"SIDEBAND   /   QQ";
         Text("Clock").Text=DateTime.Now.ToString("HH:mm");
         Text("Foot").Text=s.Demo?"本地演示 · Enter 模拟发送":"Enter 发送 · QQ 后台回复";
         Text("Notice").Text=s.Error;
@@ -250,7 +282,7 @@ internal sealed partial class App {
         input.IsReadOnly=s.Busy;
         if(input.Text!=s.Draft){input.Text=s.Draft;input.CaretIndex=input.Text.Length;}
         Text("Hint").Visibility=s.Draft.Length==0?Visibility.Visible:Visibility.Hidden;
-        Btn("Send").IsEnabled=!s.Busy&&!string.IsNullOrWhiteSpace(s.Draft);
+        Btn("Send").IsEnabled=s.CanSubmit;
         Tabs();Countdown();
         var feed=Get<StackPanel>("Feed");feed.Children.Clear();
         foreach(var line in s.Lines) {
@@ -284,17 +316,20 @@ internal sealed partial class App {
         !composing && key==Key.Enter && (modifiers==ModifierKeys.None || modifiers==ModifierKeys.Control);
     async Task Send() {
         var s=active;
-        if(s==null||sessions.Values.Any(x=>x.Busy)||string.IsNullOrWhiteSpace(s.Draft))return;
+        if(s==null||!s.CanSubmit||sessions.Values.Any(x=>x.Busy))return;
         string text=s.Draft.Trim();
         if(!QQ.ValidText(text)){s.Error="仅支持 1 至 500 字单行文字。";Select(s);return;}
         s.Error="";s.Busy=true;Select(s);
         var recipient=s.Row;
         var sidebar=new System.Windows.Interop.WindowInteropHelper(window).Handle;
-        string error=s.Demo?null:await Task.Run(()=>QQ.Reply(recipient,text,sidebar));
-        s.Busy=false;
+        Delivery result;
+        try {
+            if(s.Demo)result=Delivery.Accepted;
+            else if(recipient.Peer>0)result=bridge==null?Delivery.Failed("本机接口未连接。"):await bridge.Send(recipient,text);
+            else result=await Task.Run(()=>QQ.Reply(recipient,text,sidebar));
+        } catch {result=Delivery.Unconfirmed;}
         if(!sessions.ContainsValue(s))return;
-        if(error==null){s.Add(text,true);s.Draft="";}else s.Error=error;
-        s.Touch();if(s==active)Select(s);
+        s.Complete(text,result);if(s==active)Select(s);
     }
     static HashSet<string> Parse(string text) => new HashSet<string>(text.Split('\n').Select(x=>x.Trim()).Where(x=>x!=""),StringComparer.Ordinal);
     static int ReadTransparency(string path) {
@@ -343,7 +378,8 @@ internal sealed partial class App {
             Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto}};
         stateLabel=new TextBlock{Text=state,FontSize=17,Foreground=Color("#60FAFF")};
         panel.Children.Add(stateLabel);
-        panel.Children.Add(new TextBlock{Text="保持原版 QQ 消息列表可见。只读取列表中新出现的未读预览，退出到托盘后可能无法接收。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,10,0,18)});
+        panel.Children.Add(new TextBlock{Text="原版 QQ 请停在消息页，点 × 收到托盘。显示“托盘监听”表示可读取列表。最小化可能暂停更新。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,10,0,18)});
+        var saveBridge=AddBridgeSettings(panel);
         var slider=AddTransparency(panel);
         var placement=new DockPanel{Margin=new Thickness(0,0,0,18)};
         var reset=new Button{Content="恢复默认位置",Padding=new Thickness(10,6,10,6),
@@ -354,7 +390,7 @@ internal sealed partial class App {
         placement.Children.Add(new TextBlock{Text="拖动标题或头像，松开自动保存",VerticalAlignment=VerticalAlignment.Center});
         panel.Children.Add(placement);
         panel.Children.Add(new TextBlock{Text="显示哪些会话",FontSize=16,FontWeight=FontWeights.Bold});
-        panel.Children.Add(new TextBlock{Text="留空接收全部。指定时，每行填一个好友备注或群聊名称，须与 QQ 列表完全一致。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,8,0,10)});
+        panel.Children.Add(new TextBlock{Text="留空接收全部。每行填一个会话名。本机接口模式也可填 QQ 号或群号。",TextWrapping=TextWrapping.Wrap,LineHeight=21,Margin=new Thickness(0,8,0,10)});
         var box=new TextBox{Text=string.Join(Environment.NewLine,names),AcceptsReturn=true,Height=145,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,
             Padding=new Thickness(10),Background=Color("#112B36"),Foreground=Brushes.White,CaretBrush=Brushes.Cyan,FontSize=14,BorderBrush=Color("#3C7780")};
         panel.Children.Add(box);
@@ -367,12 +403,13 @@ internal sealed partial class App {
             try {
                 var next=Parse(box.Text);
                 Directory.CreateDirectory(Path.GetDirectoryName(Config));
+                if(!saveBridge())return;
                 int level=(int)Math.Round(slider.Value);
                 if(!names.SetEquals(next))File.WriteAllLines(Config,next);
                 if(level!=savedTransparency)File.WriteAllText(TransparencyFile,level.ToString());
                 savedTransparency=level;
                 names=next;
-                foreach(var s in sessions.Values.Where(x=>!x.Demo&&names.Count>0&&!names.Contains(x.Row.Name)).ToList())End(s);
+                foreach(var s in sessions.Values.Where(x=>!x.Demo&&!x.Row.Matches(names)).ToList())End(s);
                 options.Close();
             }catch{MessageBox.Show("无法保存设置，请检查文件权限。");}
         };
@@ -448,6 +485,7 @@ internal sealed partial class App {
         Verify(surface.Clip==null && lights.Drawing.Children.Count==0 && label.OpacityMask!=null,"follow-up without lock signal");
         End(active);
         Verify(!motionWatch.IsRunning && !openingMotion,"stop rendering on close");
+        CheckClose(Verify);
         string temp=Path.GetTempFileName();
         try {
             File.WriteAllText(temp,"37");

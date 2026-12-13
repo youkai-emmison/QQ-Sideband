@@ -4,7 +4,7 @@ Push-Location $PSScriptRoot
 try {
 $fx = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $csc = (Get-ChildItem "$env:ProgramFiles\dotnet\sdk\*\Roslyn\bincore\csc.dll" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
-$libs = ('mscorlib','System','System.Core','System.Xml','System.Xaml','System.Windows.Forms','System.Drawing','System.Runtime','System.Security','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework','WPF\UIAutomationClient','WPF\UIAutomationTypes','System.ObjectModel','System.Collections','System.Threading.Tasks') | ForEach-Object {"/r:$fx\$_.dll"}
+$libs = ('mscorlib','System','System.Core','System.Xml','System.Xaml','System.Windows.Forms','System.Drawing','System.Runtime','System.Security','System.Web.Extensions','WPF\WindowsBase','WPF\PresentationCore','WPF\PresentationFramework','WPF\UIAutomationClient','WPF\UIAutomationTypes','System.ObjectModel','System.Collections','System.Threading.Tasks') | ForEach-Object {"/r:$fx\$_.dll"}
 $args2 = @()
 if(Test-Path "$name.ico"){$args2+="/win32icon:$name.ico"}
 if(Test-Path "$name.manifest"){$args2+="/win32manifest:$name.manifest"}

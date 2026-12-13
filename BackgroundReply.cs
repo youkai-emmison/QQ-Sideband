@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Runtime.InteropServices;
+using System.Windows.Automation;
 using E=System.Windows.Automation.AutomationElement;
 
 namespace Sideband {
@@ -34,7 +35,7 @@ internal static partial class QQ {
             visible=IsWindowVisible(h);
             Require(pid!=0 && Windows().Contains(h),"原来的 QQ 窗口已关闭。");
             // A minimized Chromium client can restore itself on WM_ACTIVATE.
-            Require(!IsMinimized(h),"QQ 已最小化。请先恢复窗口，再让它留在后台。");
+            Require(!IsMinimized(h),"QQ 已最小化，请恢复后点 × 收到托盘。");
         }
         bool SameWindow() {
             GetWindowThreadProcessId(handle,out int current);
@@ -60,16 +61,21 @@ internal static partial class QQ {
         public void Begin() {
             Guard(()=>{
                 active=true;
-                Message(NonClientActivate,1);
-                Message(Activate,1);
+                // Do not send activation messages to a tray window, even temporarily.
+                if(visible) {
+                    Message(NonClientActivate,1);
+                    Message(Activate,1);
+                }
                 Message(SetFocusMessage);
             });
+            if(!visible)Thread.Sleep(120);
+            Check();
         }
         public void Dispose() {
             if(!active)return;
             active=false;
-            foreach(uint msg in new[]{KillFocusMessage,Activate,NonClientActivate}) {
-                if(!SameWindow())break;
+            foreach(uint msg in visible ? new[]{KillFocusMessage,Activate,NonClientActivate} : new[]{KillFocusMessage}) {
+                if(!SameWindow() || IsMinimized(handle) || visible!=IsWindowVisible(handle))break;
                 Dispatch(handle,msg,IntPtr.Zero,IntPtr.Zero,0x22,250,out _);
             }
         }
@@ -100,9 +106,25 @@ internal static partial class QQ {
         }
     }
 
+    // A cleared editor alone is ambiguous. Require a new outgoing bubble whose text
+    // or matching list preview agrees with the draft. Never read other bubble bodies.
+    static string OutgoingId(Row row,string text=null) {
+        var cache=new CacheRequest();
+        cache.Add(E.ClassNameProperty);
+        E latest;
+        using(cache.Activate()){
+            latest=E.FromHandle(row.Window).FindAll(TreeScope.Descendants,
+                new PropertyCondition(E.ControlTypeProperty,ControlType.Group)).Cast<E>()
+                .LastOrDefault(x=>Has(x,"msg-content-container"));
+        }
+        if(latest==null || !Has(latest,"container--self"))return null;
+        if(text!=null && row.Preview!=text && EditorText(latest)!=text)return null;
+        return string.Join(".",latest.GetRuntimeId());
+    }
+
     internal static bool ValidText(string text) => !string.IsNullOrWhiteSpace(text) && text.Length<=500 &&
         !text.Any(c=>char.IsControl(c)||c=='\u2028'||c=='\u2029');
-    public static string Reply(Row row,string text,IntPtr sidebar) {
+    public static Delivery Reply(Row row,string text,IntPtr sidebar) {
         bool attempted=false;
         try {
             Require(ValidText(text),"仅支持 1 至 500 字单行文字。");
@@ -118,7 +140,7 @@ internal static partial class QQ {
                         client.Check();
                         if(Target(row).Selected){selected=true;break;}
                     }
-                    Require(selected,"QQ 未切换会话。请让消息列表露出一部分后再试。");
+                    Require(selected,"QQ 没有响应会话切换，草稿已保留。");
                     Thread.Sleep(100);
                 }
                 var controls=Controls(row);
@@ -138,26 +160,31 @@ internal static partial class QQ {
                     Thread.Sleep(85);
                     if(EditorText(edit)==text && controls[1].Current.IsEnabled)break;
                 }
+                var previous=OutgoingId(row);
                 pair=Controls(row);
                 Require(E.Equals(edit,pair[0]) && E.Equals(pair[1],controls[1]) && edit.Current.HasKeyboardFocus &&
                         !Has(pair[0],"is-empty") && EditorText(edit)==text && pair[1].Current.IsEnabled,
-                        "未能核对文字，请检查 QQ 草稿并让消息列表露出一部分。");
+                        "未能核对文字，已停止。请检查 QQ 里的草稿。");
                 // Only one click is permitted, even if the response is slow or ambiguous.
                 client.Click(pair[1],()=>attempted=true);
-                for(int i=0;i<12;i++){
-                    Thread.Sleep(100);
-                    if(string.IsNullOrWhiteSpace(EditorText(edit)))break;
+                for(int i=0;i<10;i++){
+                    Thread.Sleep(140);
+                    client.Check();
+                    if(!string.IsNullOrWhiteSpace(EditorText(edit)))continue;
+                    var updated=Target(row);
+                    if(!updated.Selected)return Delivery.Unconfirmed;
+                    var current=OutgoingId(updated,text);
+                    if(current==null || current==previous)continue;
+                    var final=Controls(row);
+                    if(Has(final[0],"is-empty") && string.IsNullOrWhiteSpace(EditorText(final[0])))
+                        return Delivery.Accepted;
                 }
-                client.Check();
-                var final=Controls(row);
-                Require(Has(final[0],"is-empty") && string.IsNullOrWhiteSpace(EditorText(final[0])),
-                    "未确认发送结果。");
-                return null;
+                return Delivery.Unconfirmed;
             }
         } catch(Exception ex) {
-            if(attempted)return "发送结果未知，请先核对 QQ，勿重复发送。";
-            return ex.GetType()==typeof(InvalidOperationException) && ex.Message.Length<35?
-                ex.Message:"后台回复未完成，请检查会话和草稿。";
+            if(attempted)return Delivery.Unconfirmed;
+            return Delivery.Failed(ex.GetType()==typeof(InvalidOperationException) && ex.Message.Length<35?
+                ex.Message:"后台回复未完成，请检查会话和草稿。");
         }
     }
 }

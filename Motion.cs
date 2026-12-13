@@ -40,11 +40,16 @@ internal sealed partial class App {
     }
     void RenderMotion(object sender,EventArgs args) {
         double t=motionWatch.Elapsed.TotalMilliseconds;
+        if(closingMotion) {
+            if(!window.IsVisible||t>=CloseDuration)StopMotion();
+            else CloseFrame(t);
+            return;
+        }
         if(!window.IsVisible||t>=(openingMotion?OpenDuration:FollowDuration))StopMotion();
         else MotionFrame(t);
     }
     void StopMotion() {
-        if(!motionWatch.IsRunning && !openingMotion)return;
+        if(!motionWatch.IsRunning && !openingMotion && !closingMotion)return;
         CompositionTarget.Rendering-=RenderMotion;
         motionWatch.Reset();
         openingMotion=false;
@@ -56,6 +61,17 @@ internal sealed partial class App {
             label.RenderTransform=Transform.Identity;
         }
         lights.Drawing.Children.Clear();
+        if(closingMotion) {
+            closingMotion=false;
+            surface.RenderTransform=Transform.Identity;
+            surface.IsHitTestVisible=true;
+            Text("Notice").Opacity=1;
+            input.IsReadOnly=false;
+            fragments.Clear();
+            exitLabels.Clear();
+            if(window.IsVisible)window.Hide();
+            ResetPanel();
+        }
     }
 
     void MotionFrame(double t) {

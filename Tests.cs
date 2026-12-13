@@ -8,6 +8,41 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace Sideband {
 internal sealed partial class App {
+    void CheckClose(Action<bool,string> verify) {
+        Demo();
+        StopMotion();
+        var first=(TextBlock)((Border)feed.Children[0]).Child;
+        var origin=new Point(window.Left,window.Top);
+        Btn("Dismiss").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        verify(active==null && sessions.Count==0,"close immediately ends the session");
+        if(!SystemParameters.ClientAreaAnimation) {
+            verify(!window.IsVisible && !motionWatch.IsRunning,"respect disabled animations");
+            return;
+        }
+        verify(closingMotion && !surface.IsHitTestVisible && lights.Drawing.Children.Count>0,"close border flash");
+        CloseFrame(150);
+        var mask=(LinearGradientBrush)first.OpacityMask;
+        verify(mask.GradientStops.Count>=4 && mask.GradientStops[0].Color.A>mask.GradientStops[2].Color.A,"fade bottom line first");
+        CloseFrame(525);
+        var scale=(ScaleTransform)surface.RenderTransform;
+        verify(scale.ScaleY>0 && scale.ScaleY<1 && scale.CenterY==surface.ActualHeight/2 &&
+            fragments.Count>0 && window.Left==origin.X && window.Top==origin.Y,"collapse into local center with fragments");
+        CloseFrame(700);
+        verify(surface.Opacity==0 && lights.Drawing.Children.Count>0,"filament after collapse");
+        Receive(new Row{Name="next",Preview="new"});
+        verify(!closingMotion && window.IsVisible && active.Row.Name=="next" && active.Lines.Count==1 &&
+            surface.IsHitTestVisible && fragments.Count==0,"new arrivals interrupt closing cleanly");
+        End(active,true);
+        Clear();
+        verify(!window.IsVisible && !closingMotion && !motionWatch.IsRunning && feed.Children.Count==0,
+            "pause or lock clears the closing animation immediately");
+        Demo();
+        End(active,true);
+        CloseFrame(855);
+        StopMotion();
+        verify(!window.IsVisible && !closingMotion && !motionWatch.IsRunning && surface.Opacity==1 &&
+            lights.Drawing.Children.Count==0 && exitLabels.Count==0,"afterglow leaves no stale content");
+    }
     void CheckBackdrop(Action<bool,string> verify) {
         active.Add("测试回复",true);
         Select(active);
@@ -77,6 +112,31 @@ internal static class Tests {
         Assert(Count(next)==0,"discard old message");
         c.Reset();
         Assert(Count(Test("reset"))==0,"baseline on resume");
+        c.Reset();
+        var tray=Test("same","");tray.Selected=tray.InTray=true;tray.Time="刚刚";
+        Assert(Count(tray)==0,"ignore initial tray preview");
+        tray.Badge="1条未读";
+        Assert(Count(tray)==1 && Count(tray)==0,"selected tray chat with suspended message pane");
+        tray.Badge="2条未读";tray.Preview="[草稿]unfinished";
+        Assert(Count(tray)==0,"ignore tray drafts");
+        var reply=new Session{Draft="hello",Busy=true};
+        Assert(!reply.CanSubmit,"no concurrent submit");
+        reply.Complete("hello",Delivery.Failed("offline"));
+        Assert(reply.CanSubmit && reply.Draft=="hello" && reply.Lines.Count==0,"keep draft after rejection");
+        reply.Complete("hello",Delivery.Unconfirmed);
+        Assert(!reply.CanSubmit && reply.Blocked && reply.Draft=="hello" && reply.Lines.Count==0,"block uncertain send");
+        reply.Draft="different";
+        Assert(reply.CanSubmit,"allow different text");
+        reply.Draft=" hello ";
+        Assert(!reply.CanSubmit,"editing and restoring text cannot bypass guard");
+        reply.Draft="different";reply.Complete("different",Delivery.Accepted);
+        Assert(reply.Draft=="" && reply.Lines.Count==1 && reply.Lines[0].Item2,"confirmed send clears draft once");
+        var friend=new Row{Account=1111,Peer=2222,Name="same"};
+        var group=new Row{Account=1111,Peer=2222,Name="same",Group=true};
+        Assert(friend.Key!=group.Key && friend.Matches(new HashSet<string>{"2222"}) &&
+            !friend.Matches(new HashSet<string>{"1111"}),"numeric routing separates groups and friends");
+        group.Group=false;group.Account=3333;
+        Assert(friend.Key!=group.Key,"separate local accounts");
         var counts=QQ.Windows().Select(h=>QQ.Read(h).Count).ToList();
         Console.WriteLine("QQ readable rows = "+counts.Sum());
         return 0;
