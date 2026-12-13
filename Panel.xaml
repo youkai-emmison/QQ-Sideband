@@ -66,6 +66,11 @@
      </Grid>
     </StackPanel>
    </Grid>
+   <Grid x:Name="ScrollNav" Visibility="Collapsed" Margin="0,10,0,-9" Height="24" Background="#102C39">
+    <Button x:Name="Earlier" Content="↑ 上翻" Padding="9,1" FontSize="12" Foreground="{StaticResource Aqua}" HorizontalAlignment="Left" ToolTip="查看本轮较早的消息，也可以使用滚轮"/>
+    <TextBlock x:Name="MessageCount" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#A0C9D5"/>
+    <Button x:Name="Later" Content="下翻 ↓" Padding="9,1" FontSize="12" Foreground="{StaticResource Aqua}" HorizontalAlignment="Right" ToolTip="查看本轮较新的消息"/>
+   </Grid>
    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Hidden" MaxHeight="218" Margin="0,16,0,7" Focusable="False">
     <StackPanel x:Name="Feed"/>
    </ScrollViewer>

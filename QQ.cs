@@ -13,6 +13,8 @@ internal class Row {
     public IntPtr Window;
     public string Name, Time, Preview, Badge, Id;
     public bool Selected, Muted, Incoming, InTray;
+    public string TailId, PreviousId;
+    public int Unavailable;
     public long Account,Peer;
     public bool Group;
     public E Element;
@@ -24,7 +26,11 @@ internal class Row {
 }
 internal sealed class Changes {
     // Never keep the previous message text. Old previews are only compared in this process.
-    readonly Dictionary<string,Tuple<int,int>> stamps = new Dictionary<string,Tuple<int,int>>();
+    struct Stamp {
+        public int Preview,Unread;
+        public string TailId;
+    }
+    readonly Dictionary<string,Stamp> stamps = new Dictionary<string,Stamp>();
     readonly HashSet<IntPtr> ready = new HashSet<IntPtr>();
     public void Reset(){ stamps.Clear();ready.Clear(); }
     public List<Row> Update(List<Row> rows) {
@@ -34,23 +40,33 @@ internal sealed class Changes {
             foreach(var names in group.GroupBy(r=>r.Name)) {
                 if(names.Count()!=1) { stamps.Remove(names.First().Key); continue; }
                 var row=names.First();
-                var now=Tuple.Create((row.Time+"|"+row.Preview).GetHashCode(), Number(row.Badge));
+                var now=new Stamp{Preview=(row.Time+"|"+row.Preview).GetHashCode(),
+                    Unread=Number(row.Badge),TailId=row.Selected?row.TailId:null};
                 bool known=stamps.TryGetValue(row.Key,out var last);
+                // QQ sometimes updates the badge before its row has finished rendering.
+                if(known && string.IsNullOrEmpty(row.Preview))continue;
                 stamps[row.Key]=now;
-                if(baseline || row.Preview.Length==0 || !row.FreshTime || row.Preview.StartsWith("[草稿]")) continue;
+                if(baseline || string.IsNullOrEmpty(row.Preview) || !row.FreshTime || row.Preview.StartsWith("[草稿]")) continue;
+                bool changed=!known || now.Preview!=last.Preview;
+                int added=known?now.Unread-last.Unread:0;
+                // A count jump proves that more messages arrived, not what they said.
+                row.Unavailable=added>1 && !row.Badge.Contains("+")?added-1:0;
                 if(row.Selected) {
-                    // Tray sessions can receive unread badges while their message pane is suspended.
-                    if(known && ((now.Item1!=last.Item1 && row.Incoming) ||
-                        (row.InTray && now.Item2>last.Item2)))result.Add(row);
+                    // A selected tray conversation can stay at zero unread. Only accept
+                    // an identical preview if the old last bubble is now the penultimate one.
+                    bool appended=row.InTray && last.Unread==0 && now.Unread==0 &&
+                        last.TailId!=null && last.TailId==row.PreviousId &&
+                        now.TailId!=null && now.TailId!=last.TailId;
+                    if(known && ((row.Incoming && (changed || appended)) || added>0))result.Add(row);
                     continue;
                 }
-                if(row.Badge.Length!=0 && (!known || now.Item1!=last.Item1 || now.Item2>last.Item2)) result.Add(row);
-                else if(row.Muted && known && now.Item1!=last.Item1 && row.Preview.Contains("：")) result.Add(row);
+                if(!string.IsNullOrEmpty(row.Badge) && (changed || added>0)) result.Add(row);
+                else if(row.Muted && known && changed && row.Preview.Contains("：")) result.Add(row);
             }
         }
         return result;
     }
-    static int Number(string s) => int.TryParse(Regex.Match(s,@"\d+").Value,out var n)? n:0;
+    static int Number(string s) => !string.IsNullOrEmpty(s) && int.TryParse(Regex.Match(s,@"\d+").Value,out var n)? n:0;
 }
 
 internal static partial class QQ {
@@ -155,18 +171,33 @@ internal static partial class QQ {
             }
         }
         var selected=rows.FirstOrDefault(r=>r.Selected && r.FreshTime);
-        if(selected!=null) {
-            // Check direction using CSS class names alone, without loading chat history.
-            var cache=new CacheRequest();
-            cache.Add(E.ClassNameProperty);
-            using(cache.Activate()){
-                var bubbles=root.FindAll(TreeScope.Descendants,new PropertyCondition(E.ControlTypeProperty,ControlType.Group))
-                    .Cast<E>().Where(x=>Has(x,"msg-content-container"));
-                var last=bubbles.LastOrDefault();
-                selected.Incoming=last!=null && Has(last,"container--others");
-            }
+        if(selected!=null && snapshot) {
+            // A pane being replaced during a reply must not discard other conversations.
+            try { ReadTail(root,selected); }
+            catch(ElementNotAvailableException) { }
+            catch(COMException) { }
         }
         return rows;
+    }
+    static void ReadTail(E root,Row selected) {
+        // Read just direction and the two trailing IDs, never the bubble text.
+        var cache=new CacheRequest();
+        cache.Add(E.ClassNameProperty);
+        using(cache.Activate()){
+            var groups=root.FindAll(TreeScope.Descendants,new PropertyCondition(E.ControlTypeProperty,ControlType.Group));
+            E last=null,previous=null;
+            for(int i=groups.Count-1;i>=0;i--) {
+                var node=groups[i];
+                if(!Has(node,"msg-content-container"))continue;
+                if(last==null)last=node;
+                else {previous=node;break;}
+            }
+            selected.Incoming=last!=null && Has(last,"container--others");
+            if(selected.InTray && selected.Incoming && selected.Badge.Length==0) {
+                selected.TailId=string.Join(".",last.GetRuntimeId());
+                if(previous!=null)selected.PreviousId=string.Join(".",previous.GetRuntimeId());
+            }
+        }
     }
     static void Require(bool ok,string msg) { if(!ok) throw new InvalidOperationException(msg); }
     static Row Target(Row row) {

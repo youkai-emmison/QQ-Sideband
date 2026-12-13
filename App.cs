@@ -25,7 +25,8 @@ internal sealed class Delivery {
 }
 internal sealed class Session {
     public Row Row;
-    public bool Demo, Busy, New;
+    public bool Demo, Busy;
+    public int Pending, Unavailable;
     public string Draft="", Error="";
     readonly HashSet<string> uncertain=new HashSet<string>();
     static string Fingerprint(string text) {
@@ -121,6 +122,10 @@ internal sealed partial class App {
         Btn("Dismiss").Click+=(s,e)=>End(active,true);
         Btn("Settings").Click+=(s,e)=>Options();
         Btn("Next").Click+=(s,e)=>Cycle();
+        var scroll=Get<ScrollViewer>("Scroll");
+        scroll.ScrollChanged+=(s,e)=>UpdateScrollNav();
+        Btn("Earlier").Click+=(s,e)=>scroll.PageUp();
+        Btn("Later").Click+=(s,e)=>scroll.PageDown();
         Btn("Send").Click+=async(s,e)=>{input.Focus();await Send();};
         bool composing=false;
         TextCompositionManager.AddPreviewTextInputStartHandler(input,(s,e)=>composing=true);
@@ -198,7 +203,7 @@ internal sealed partial class App {
                 Countdown();
             }
             if(stateLabel!=null && stateLabel.Text!=state)stateLabel.Text=state;
-            if(!useBridge&&!paused&&!scanning&&!sessions.Values.Any(x=>x.Busy)&&(DateTime.UtcNow-lastScan).TotalMilliseconds>=900)Scan();
+            if(PollDue(DateTime.UtcNow))Scan();
         };
         tick.Start();
         window.Dispatcher.BeginInvoke(new Action(ConnectBridge));
@@ -206,6 +211,9 @@ internal sealed partial class App {
     }
     bool paused;
     int epoch;
+    // Sending is serialized separately. A slow reply must not suspend other conversations.
+    bool PollDue(DateTime now) => !locked && !stopped && !useBridge && !paused && !scanning &&
+        (now-lastScan).TotalMilliseconds >= (sessions.Count>1 || active?.Busy==true ? 450 : 900);
     async void Scan() {
         scanning=true;
         lastScan=DateTime.UtcNow;
@@ -227,10 +235,19 @@ internal sealed partial class App {
                 "未读到列表，请展开 QQ 消息页";
             string tooltip="Sideband · "+state;
             if(icon.Text!=tooltip)icon.Text=tooltip;
-            foreach(var row in changes.Update(rows).AsEnumerable().Reverse())
-                if(row.Matches(names))Receive(row);
+            ProcessRows(rows);
         } catch {state="QQ 界面暂不可用，正在重试";}
         finally { scanning=false; }
+    }
+    void ProcessRows(List<Row> rows) {
+        foreach(var row in changes.Update(rows).AsEnumerable().Reverse()) {
+            if(!row.Matches(names))continue;
+            // The list can show our own new text before the outgoing bubble appears.
+            if(row.Selected && string.IsNullOrEmpty(row.Badge) &&
+                sessions.TryGetValue(row.Key,out var target) && target.Busy &&
+                target.Draft.Trim()==row.Preview)continue;
+            Receive(row);
+        }
     }
     void Demo() {
         if(locked)return;
@@ -247,9 +264,10 @@ internal sealed partial class App {
         if(!sessions.TryGetValue(row.Key,out var s))sessions[row.Key]=s=new Session{Demo=demo};
         row.Element=null;
         s.Row=row;
+        s.Unavailable+=row.Unavailable;
         s.Add(row.Preview);
         if(active==null||s==active||demo||(!active.Keep&&!input.IsKeyboardFocused&&!window.IsMouseOver)) Select(s,true);
-        else {s.New=true;Tabs();}
+        else {s.Pending+=1+row.Unavailable;Tabs();}
     }
     void Cycle(){
         var list=sessions.Values.ToList();
@@ -274,7 +292,21 @@ internal sealed partial class App {
     void Tabs() {
         var b=Btn("Next");
         b.Visibility=sessions.Count>1?Visibility.Visible:Visibility.Collapsed;
-        b.Content=(sessions.Values.Any(x=>x.New)?"● ":"")+sessions.Count+" 个会话  ›";
+        int pending=sessions.Values.Sum(x=>x.Pending);
+        b.Content=pending>0?$"{sessions.Count} 会话 · {pending} 未读  ›":sessions.Count+" 个会话  ›";
+        b.Foreground=Color(pending>0?"#60FAFF":"#8BB5C1");
+    }
+    void UpdateScrollNav() {
+        var scroll=Get<ScrollViewer>("Scroll");
+        bool overflow=scroll.ScrollableHeight>0.5;
+        int missing=active?.Unavailable??0;
+        var nav=Get<Grid>("ScrollNav");
+        nav.Visibility=active!=null && (overflow || missing>0)?Visibility.Visible:Visibility.Collapsed;
+        if(nav.Visibility!=Visibility.Visible)return;
+        Btn("Earlier").IsEnabled=scroll.VerticalOffset>0.5;
+        Btn("Later").IsEnabled=scroll.VerticalOffset<scroll.ScrollableHeight-0.5;
+        Text("MessageCount").Text=missing==0?$"共 {active.Lines.Count} 条":
+            $"已显示 {active.Lines.Count} 条 · 另 {missing} 条请看 QQ";
     }
     void Select(Session s,bool incoming=false) {
         if(locked||s==null)return;
@@ -283,7 +315,7 @@ internal sealed partial class App {
         bool continuing=openingMotion && incoming && active==s;
         if(!continuing)StopMotion();
         bool switched=active!=s;
-        active=s;s.New=false;
+        active=s;s.Pending=0;
         rendering=true;
         Text("Contact").Text=s.Row.Name;Text("Contact").ToolTip=s.Row.Name;
         Text("Caption").Text=s.Demo?"QQ  模拟消息":"QQ  新消息";
@@ -300,6 +332,8 @@ internal sealed partial class App {
         Text("Hint").Visibility=s.Draft.Length==0?Visibility.Visible:Visibility.Hidden;
         Btn("Send").IsEnabled=s.CanSubmit;
         Tabs();Countdown();
+        var scroll=Get<ScrollViewer>("Scroll");
+        bool reviewing=!switched && incoming && scroll.VerticalOffset<scroll.ScrollableHeight-1;
         var feed=Get<StackPanel>("Feed");feed.Children.Clear();
         foreach(var line in s.Lines) {
             bool me=line.Item2;
@@ -310,7 +344,8 @@ internal sealed partial class App {
                 BorderBrush=accent,Padding=new Thickness(12,7,12,8),Background=Color(me?"#291C29":"#0D222E"),
                 Margin=new Thickness(me?34:0,0,me?0:16,7),HorizontalAlignment=me?HorizontalAlignment.Right:HorizontalAlignment.Left});
         }
-        Get<ScrollViewer>("Scroll").ScrollToEnd();
+        if(!reviewing)scroll.ScrollToEnd();
+        UpdateScrollNav();
         rendering=false;
         if(opening) {
             if(animate)Get<Grid>("Surface").Opacity=0;
@@ -465,6 +500,7 @@ internal sealed partial class App {
         Verify(active.Lines.Count==1 && input.Text=="","fresh exchange");
         Verify(Parse("A\n B \nA").SetEquals(new[]{"A","B"}) && Parse("").Count==0,"filters");
         End(active);
+        CheckConcurrentChats(Verify);
         var slider=AddTransparency(new StackPanel());
         var root=Get<Grid>("Root");
         Verify(backdropFill.Opacity==1 && slider.Value==0,"original style by default");

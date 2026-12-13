@@ -8,6 +8,44 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace Sideband {
 internal sealed partial class App {
+    void CheckConcurrentChats(Action<bool,string> verify) {
+        Row Writing()=>new Row{Name="writing",Time="刚刚",Preview="first",Selected=true,InTray=true,Badge=""};
+        Row Background(int n)=>new Row{Name="background",Time="刚刚",Preview=n==0?"old":"1",
+            InTray=true,Badge=n==0?"":n+"条未读"};
+        changes.Reset();
+        ProcessRows(new List<Row>{Writing(),Background(0)});
+        Receive(Writing());StopMotion();
+        input.Text="草稿";
+        var writing=active;
+        var start=DateTime.UtcNow;
+        // Simulated 250 ms timer ticks. Replies overlap every other pair of arrivals.
+        for(int tick=0;tick<160;tick++){
+            var now=start.AddMilliseconds(tick*250);
+            writing.Busy=tick%40<24;
+            if(!PollDue(now))continue;
+            lastScan=now;
+            int n=1+tick/20;
+            var pair=new List<Row>{Writing(),Background(n)};
+            if(n%2==0)pair.Reverse();
+            ProcessRows(pair);
+        }
+        writing.Busy=false;
+        var other=sessions[Background(0).Key];
+        verify(active==writing && input.Text=="草稿" && other.Pending==8 && other.Unavailable==0 &&
+            other.Lines.Count==8 && other.Lines.All(x=>x.Item1=="1"),"8 identical background arrivals during overlapping replies");
+        Cycle();StopMotion();window.UpdateLayout();
+        verify(active==other && other.Pending==0 && feed.Children.Count==8 &&
+            Get<ScrollViewer>("Scroll").ScrollableHeight>0 && Text("MessageCount").Text=="共 8 条",
+            "switch shows all eight bubbles with paging and resets unread count");
+        Cycle();
+        verify(active==writing && input.Text=="草稿","background traffic preserves the active draft");
+        ProcessRows(new List<Row>{Writing(),Background(11)});
+        verify(other.Lines.Count==9 && other.Unavailable==2 && other.Pending==3,
+            "badge jump counts unseen messages without inventing copies");
+        Cycle();
+        verify(Text("MessageCount").Text.Contains("另 2 条"),"unavailable previews explained when switching chats");
+        Clear();changes.Reset();lastScan=default(DateTime);
+    }
     void CheckClose(Action<bool,string> verify) {
         Demo();
         StopMotion();
@@ -121,6 +159,23 @@ internal static class Tests {
         Assert(Count(tray)==1 && Count(tray)==0,"selected tray chat with suspended message pane");
         tray.Badge="2条未读";tray.Preview="[草稿]unfinished";
         Assert(Count(tray)==0,"ignore tray drafts");
+        c.Reset();
+        Row Bubble(int id)=>new Row{Name="same",Preview="1",Badge="",Time="刚刚",InTray=true,
+            Selected=true,Incoming=true,TailId="bubble"+id,PreviousId="bubble"+(id-1)};
+        Assert(Count(Bubble(0))==0,"ignore initial selected message");
+        int delivered=0;
+        for(int i=1;i<=8;i++) {
+            delivered+=Count(Bubble(i));
+            delivered+=Count(Bubble(i));
+        }
+        Assert(delivered==8,"selected tray chat repeats with no unread badge");
+        Assert(Count(Bubble(30))==0,"do not replay a rebuilt chat pane");
+        var mine=Bubble(31);mine.Incoming=false;
+        Assert(Count(mine)==0,"outgoing bubble never counts as a repeated arrival");
+        c.Reset();
+        Count(Test("1"));
+        Assert(Count(Test("","2条未读"))==0 && Count(Test("1","2条未读"))==1,
+            "temporary empty preview does not consume a new unread count");
         var reply=new Session{Draft="hello",Busy=true};
         Assert(!reply.CanSubmit,"no concurrent submit");
         reply.Complete("hello",Delivery.Failed("offline"));
