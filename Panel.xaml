@@ -29,7 +29,8 @@
      <GradientStop Offset=".915" Color="Black"/><GradientStop Offset="1" Color="Transparent"/>
     </LinearGradientBrush>
    </Canvas.OpacityMask>
-   <Path x:Name="Backdrop" Width="400" Height="{Binding ActualHeight, ElementName=Root}" Stretch="Fill" Data="M0 0H400V400H0Z">
+   <Grid x:Name="BackdropLayer" Width="400" Height="{Binding ActualHeight, ElementName=Root}">
+   <Path x:Name="Backdrop" Stretch="Fill" Data="M0 0H400V400H0Z">
     <Path.Fill>
      <RadialGradientBrush RadiusX="0.70" RadiusY="0.71">
       <GradientStop Offset="0" Color="#C0020917"/>
@@ -44,6 +45,7 @@
      </LinearGradientBrush>
     </Path.OpacityMask>
    </Path>
+   </Grid>
   </Canvas>
   <StackPanel Margin="2,9,2,10">
    <Grid x:Name="Header" Background="Transparent" Cursor="SizeAll" Height="30" Margin="0,0,0,19" Effect="{StaticResource Contrast}">
@@ -103,7 +105,7 @@
     </Grid>
     <Button x:Name="Send" Width="90" HorizontalAlignment="Right" ToolTip="SEND  Enter 或 Ctrl + Enter" Opacity="1" Background="Transparent">
      <Grid Width="90" Height="45">
-      <Path Data="M0.5 .5H89.5V34L79 44.5H.5Z" StrokeThickness="1">
+      <Path x:Name="SendPlate" Data="M0.5 .5H89.5V34L79 44.5H.5Z" StrokeThickness="1">
        <Path.Style><Style TargetType="Path">
         <Setter Property="Fill" Value="#B5166159"/><Setter Property="Stroke" Value="#68FFD1"/>
         <Style.Triggers>
@@ -117,7 +119,7 @@
       </Path>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
        <TextBlock x:Name="SendLabel" FontFamily="Bahnschrift, Microsoft YaHei UI" FontSize="15" FontWeight="Bold" Foreground="#ADFFDE" Text="SEND" Effect="{StaticResource Contrast}"/>
-       <Path Margin="7,0,0,0" VerticalAlignment="Center" Stroke="#93FFD1" StrokeThickness="1.5" Data="M0 7H15 M8 0L15 7 8 14"/>
+       <Path x:Name="SendArrow" Margin="7,0,0,0" VerticalAlignment="Center" Stroke="#93FFD1" StrokeThickness="1.5" Data="M0 7H15 M8 0L15 7 8 14"/>
       </StackPanel>
      </Grid>
     </Button>

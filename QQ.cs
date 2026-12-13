@@ -13,7 +13,9 @@ internal class Row {
     public IntPtr Window;
     public string Name, Time, Preview, Badge, Id;
     public bool Selected, Muted, Incoming, InTray;
-    public string TailId, PreviousId;
+    public string TailId, PreviousId, BeforeReplyId, TailText;
+    public bool HasBubble => Selected && TailId!=null;
+    public string Message => HasBubble ? TailText : Preview;
     public int Unavailable;
     public long Account,Peer;
     public bool Group;
@@ -28,11 +30,49 @@ internal sealed class Changes {
     // Never keep the previous message text. Old previews are only compared in this process.
     struct Stamp {
         public int Preview,Unread;
-        public string TailId;
+        public bool PreviewAhead,BadgeAhead,Mine;
+        public string TailId,AfterId;
     }
     readonly Dictionary<string,Stamp> stamps = new Dictionary<string,Stamp>();
     readonly HashSet<IntPtr> ready = new HashSet<IntPtr>();
-    public void Reset(){ stamps.Clear();ready.Clear(); }
+    // Keep a bounded, in-memory record. A late UIA snapshot may arrive after
+    // the draft has been cleared, even after a newer incoming bubble.
+    readonly Queue<(string Key,string Id)> sent = new Queue<(string,string)>();
+    public void NoteSent(string key,string id) {
+        if(string.IsNullOrEmpty(id) || sent.Contains((key,id)))return;
+        sent.Enqueue((key,id));
+        if(sent.Count>64)sent.Dequeue();
+    }
+    public Dictionary<string,(string Id,int Preview)> CurrentTails() => stamps.Where(x=>x.Value.TailId!=null)
+        .ToDictionary(x=>x.Key,x=>(x.Value.TailId,x.Value.Preview));
+    public void Reset(){ stamps.Clear();ready.Clear();sent.Clear(); }
+    bool UpdateBubble(Row row,bool known,Stamp last,bool baseline) {
+        var key=row.Key;
+        bool same=known && row.TailId==last.TailId;
+        if(!row.Incoming || sent.Contains((key,row.TailId))) {
+            // An outgoing bubble is an anchor, never an incoming notification.
+            // A delayed send confirmation must not rewind a newer peer anchor.
+            if(last.AfterId==row.TailId)return false;
+            stamps[key]=new Stamp{TailId=row.TailId,Mine=true,Preview=row.Preview?.GetHashCode()??0,
+                Unread=Number(row.Badge)};
+            return false;
+        }
+        // The list may still contain our reply. Never substitute it for an
+        // unreadable peer body or advance past a partially rendered bubble.
+        if(string.IsNullOrWhiteSpace(row.TailText))return false;
+        int hash=row.TailText.GetHashCode();
+        bool changed=!known || hash!=last.Preview;
+        if(same && (last.Mine || !changed || row.TailText!=row.Preview))return false;
+        bool appended=!same && (last.Mine ||
+            (last.TailId!=null && row.PreviousId==last.TailId) ||
+            (last.TailId!=null && row.BeforeReplyId==last.TailId) ||
+            (row.PreviousId!=null && sent.Contains((key,row.PreviousId)) && last.AfterId!=row.PreviousId));
+        int unread=Number(row.Badge);
+        stamps[key]=new Stamp{TailId=row.TailId,AfterId=row.PreviousId,Preview=hash,Unread=unread};
+        if(baseline || !known || !row.FreshTime || !(changed || appended))return false;
+        if(unread>last.Unread+1 && !row.Badge.Contains("+"))row.Unavailable=unread-last.Unread-1;
+        return true;
+    }
     public List<Row> Update(List<Row> rows) {
         var result = new List<Row>();
         foreach(var group in rows.GroupBy(x=>x.Window)) {
@@ -40,24 +80,51 @@ internal sealed class Changes {
             foreach(var names in group.GroupBy(r=>r.Name)) {
                 if(names.Count()!=1) { stamps.Remove(names.First().Key); continue; }
                 var row=names.First();
-                var now=new Stamp{Preview=(row.Time+"|"+row.Preview).GetHashCode(),
-                    Unread=Number(row.Badge),TailId=row.Selected?row.TailId:null};
                 bool known=stamps.TryGetValue(row.Key,out var last);
-                // QQ sometimes updates the badge before its row has finished rendering.
-                if(known && string.IsNullOrEmpty(row.Preview))continue;
-                stamps[row.Key]=now;
-                if(baseline || string.IsNullOrEmpty(row.Preview) || !row.FreshTime || row.Preview.StartsWith("[草稿]")) continue;
+                if(row.HasBubble) {
+                    if(UpdateBubble(row,known,last,baseline))result.Add(row);
+                    continue;
+                }
+                // A known pane being replaced is not a new list-only message.
+                if(known && row.Selected && (last.TailId!=null || string.IsNullOrEmpty(row.Badge) ||
+                    sent.Any(x=>x.Key==row.Key)))continue;
+                // QQ refreshes the list, draft and chat pane independently. Do not
+                // replace a delivered message's identity with a transient preview.
+                bool draft=string.IsNullOrEmpty(row.Preview) || row.Preview.StartsWith("[草稿]");
+                if(known && draft) {
+                    if(Number(row.Badge)>last.Unread) {
+                        last.BadgeAhead=true;
+                        stamps[row.Key]=last;
+                    }
+                    continue;
+                }
+                var now=new Stamp{Preview=row.Preview?.GetHashCode()??0,
+                    Unread=Number(row.Badge)};
                 bool changed=!known || now.Preview!=last.Preview;
                 int added=known?now.Unread-last.Unread:0;
+                bool counted=now.Unread>0 && !row.Badge.Contains("+") && !row.Muted;
+                if(known && row.FreshTime) {
+                    // A changed preview can be delivered immediately. Pair the
+                    // next increment with it if QQ paints the badge one scan later.
+                    now.PreviewAhead=added==0 && changed && counted && !row.Selected;
+                    if(counted && added==1 && !changed && last.PreviewAhead) {
+                        stamps[row.Key]=now;
+                        continue;
+                    }
+                    // In the opposite order wait one scan before treating the
+                    // old preview as a genuine repeat of the same message.
+                    if(counted && (last.Unread>0 || last.Mine) && added==1 && !changed && !last.BadgeAhead) {
+                        last.BadgeAhead=true;
+                        stamps[row.Key]=last;
+                        continue;
+                    }
+                }
+                stamps[row.Key]=now;
+                if(baseline || draft || !row.FreshTime) continue;
                 // A count jump proves that more messages arrived, not what they said.
                 row.Unavailable=added>1 && !row.Badge.Contains("+")?added-1:0;
                 if(row.Selected) {
-                    // A selected tray conversation can stay at zero unread. Only accept
-                    // an identical preview if the old last bubble is now the penultimate one.
-                    bool appended=row.InTray && last.Unread==0 && now.Unread==0 &&
-                        last.TailId!=null && last.TailId==row.PreviousId &&
-                        now.TailId!=null && now.TailId!=last.TailId;
-                    if(known && ((row.Incoming && (changed || appended)) || added>0))result.Add(row);
+                    if(known && added>0)result.Add(row);
                     continue;
                 }
                 if(!string.IsNullOrEmpty(row.Badge) && (changed || added>0)) result.Add(row);
@@ -121,15 +188,19 @@ internal static partial class QQ {
         cache.Add(E.NameProperty);
         return cache;
     }
-    static IEnumerable<E> Children(E parent) {
-        var children=parent.CachedChildren;
-        if(children==null) yield break;
-        foreach(E child in children) {
+    static readonly Regex UnreadLabel=new Regex(@"^\d+\+?\s*条未读(消息)?$");
+    internal static bool IsUnreadLabel(string name) => UnreadLabel.IsMatch(name??"");
+    static bool IsBadge(E item) => item.Cached.ControlType==ControlType.Group &&
+        IsUnreadLabel(item.Cached.Name);
+    static IEnumerable<E> CachedChildren(E node) => node.CachedChildren?.Cast<E>()??Enumerable.Empty<E>();
+    internal static IEnumerable<T> Descendants<T>(T parent,Func<T,IEnumerable<T>> children,Func<T,bool> skip=null) {
+        foreach(var child in children(parent)) {
+            if(skip!=null && skip(child))continue;
             yield return child;
-            foreach(var sub in Children(child)) yield return sub;
+            foreach(var sub in Descendants(child,children,skip)) yield return sub;
         }
     }
-    public static List<Row> Read(IntPtr h,bool snapshot=false) {
+    public static List<Row> Read(IntPtr h,bool snapshot=false,Dictionary<string,(string Id,int Preview)> tails=null) {
         var root=E.FromHandle(h);
         E pane;
         var paneCache=new CacheRequest();
@@ -150,20 +221,17 @@ internal static partial class QQ {
         using(listCache.Activate()) {
             foreach(E item in pane.FindAll(TreeScope.Children,Condition.TrueCondition)) {
                 if(!Has(item,"recent-contact-item")) continue;
-                var nodes=Children(item).ToList();
+                var nodes=Descendants(item,CachedChildren).ToList();
                 var content=nodes.FirstOrDefault(x=>Has(x,"item__content"));
                 if(content==null)continue;
-                var parts=Children(content).Where(x=>x.Cached.ControlType==ControlType.Text)
+                // Exclude the entire badge subtree, even when its number equals
+                // a real message or appears between two text fragments.
+                var parts=Descendants(content,CachedChildren,IsBadge).Where(x=>x.Cached.ControlType==ControlType.Text)
                     .Select(x=>x.Cached.Name.Trim()).Where(s=>s.Length!=0).ToList();
                 if(parts.Count<2)continue;
-                var unread=nodes.FirstOrDefault(x=>x.Cached.ControlType==ControlType.Group &&
-                    Regex.IsMatch(x.Cached.Name,@"^\d+\+?\s*条未读(消息)?$"));
+                var unread=nodes.FirstOrDefault(IsBadge);
                 var badge=unread?.Cached.Name??"";
                 var preview=string.Concat(parts.Skip(2));
-                if(unread!=null && Children(content).Any(x=>ReferenceEquals(x,unread))) {
-                    var badgeText=Children(unread).FirstOrDefault(x=>x.Cached.ControlType==ControlType.Text)?.Cached.Name;
-                    if(parts.Count>3 && parts.Last()==badgeText)preview=string.Concat(parts.Skip(2).Take(parts.Count-3));
-                }
                 var id=snapshot?(int[])item.GetCachedPropertyValue(E.RuntimeIdProperty):item.GetRuntimeId();
                 rows.Add(new Row{Window=h, InTray=hidden, Name=parts[0],Time=parts[1],Preview=preview,Badge=badge,
                     Id=string.Join(".",id),Element=snapshot?null:item,Selected=Has(item,"recent-contact-item--selected"),
@@ -173,30 +241,67 @@ internal static partial class QQ {
         var selected=rows.FirstOrDefault(r=>r.Selected && r.FreshTime);
         if(selected!=null && snapshot) {
             // A pane being replaced during a reply must not discard other conversations.
-            try { ReadTail(root,selected); }
+            try { ReadTail(root,selected,tails); }
             catch(ElementNotAvailableException) { }
             catch(COMException) { }
         }
         return rows;
     }
-    static void ReadTail(E root,Row selected) {
-        // Read just direction and the two trailing IDs, never the bubble text.
+    // QQ NT exposes the same header as a button or a group depending on the
+    // layout. Always use the same query and uniqueness check for reads and replies.
+    static E[] ChatNodes(E root) => root.FindAll(TreeScope.Descendants,new OrCondition(
+        new PropertyCondition(E.ControlTypeProperty,ControlType.Button),
+        new PropertyCondition(E.ControlTypeProperty,ControlType.Group))).Cast<E>().ToArray();
+    static E ChatHeader(E[] nodes) {
+        var headers=nodes.Where(x=>Has(x,"chat-header__contact-name")).Take(2).ToArray();
+        return headers.Length==1?headers[0]:null;
+    }
+    static void ReadTail(E root,Row selected,Dictionary<string,(string Id,int Preview)> tails) {
+        // Only use a pane that belongs to the current conversation. Its title
+        // may temporarily lag the selected list row while sending a reply.
         var cache=new CacheRequest();
         cache.Add(E.ClassNameProperty);
         using(cache.Activate()){
-            var groups=root.FindAll(TreeScope.Descendants,new PropertyCondition(E.ControlTypeProperty,ControlType.Group));
-            E last=null,previous=null;
-            for(int i=groups.Count-1;i>=0;i--) {
-                var node=groups[i];
+            var nodes=ChatNodes(root);
+            var header=ChatHeader(nodes);
+            if(header==null || header.Current.Name!=selected.Name)return;
+            E last=null,previous=null,beforeReply=null;
+            for(int i=nodes.Length-1;i>=0;i--) {
+                var node=nodes[i];
                 if(!Has(node,"msg-content-container"))continue;
                 if(last==null)last=node;
-                else {previous=node;break;}
+                else if(previous==null) {
+                    previous=node;
+                    if(!Has(node,"container--self"))break;
+                } else {beforeReply=node;break;}
             }
-            selected.Incoming=last!=null && Has(last,"container--others");
-            if(selected.InTray && selected.Incoming && selected.Badge.Length==0) {
-                selected.TailId=string.Join(".",last.GetRuntimeId());
-                if(previous!=null)selected.PreviousId=string.Join(".",previous.GetRuntimeId());
+            if(last==null)return;
+            bool peer=Has(last,"container--others");
+            if(peer==Has(last,"container--self"))return;
+            var id=string.Join(".",last.GetRuntimeId());
+            var previousId=previous==null?null:string.Join(".",previous.GetRuntimeId());
+            string body=null;
+            if(peer && tails!=null && (!tails.TryGetValue(selected.Key,out var prior) ||
+                id!=prior.Id || selected.Preview.GetHashCode()!=prior.Preview)) {
+                // Get direction, identity and all text fragments in one cached
+                // subtree, including when a send and a reply both fit in one poll.
+                var request=Request(TreeScope.Subtree);
+                request.Add(E.RuntimeIdProperty);
+                request.AutomationElementMode=AutomationElementMode.None;
+                var bubble=last.GetUpdatedCache(request);
+                if(BubbleId(bubble)!=id || !Has(bubble,"msg-content-container") ||
+                    !Has(bubble,"container--others") || Has(bubble,"container--self") ||
+                    header.Current.Name!=selected.Name)return;
+                var parts=Descendants(bubble,CachedChildren).ToList();
+                body=string.Concat(parts.Where(x=>x.Cached.ControlType==ControlType.Text &&
+                    !Has(x,"ProseMirror-trailingBreak")).Select(x=>x.Cached.Name)).Trim();
+                if(body.Length==0 && parts.Any(x=>x.Cached.ControlType==ControlType.Image))body="[图片]";
             }
+            selected.Incoming=peer;
+            selected.TailId=id;
+            selected.PreviousId=previousId;
+            if(beforeReply!=null)selected.BeforeReplyId=string.Join(".",beforeReply.GetRuntimeId());
+            selected.TailText=body;
         }
     }
     static void Require(bool ok,string msg) { if(!ok) throw new InvalidOperationException(msg); }
@@ -205,18 +310,16 @@ internal static partial class QQ {
         Require(matches.Count==1 && matches[0].Id==row.Id,"会话已变化或重名，请在 QQ 中核对。");
         return matches[0];
     }
-    static E[] Controls(Row row) {
+    static E[] Controls(Row row,bool requireSend=true) {
 
         Require(Target(row).Selected,"QQ 当前会话不匹配。");
         var root=E.FromHandle(row.Window);
         using(Request(TreeScope.Element).Activate()){
-            var nodes=root.FindAll(TreeScope.Descendants,new OrCondition(
-                new PropertyCondition(E.ControlTypeProperty,ControlType.Button),
-                new PropertyCondition(E.ControlTypeProperty,ControlType.Group))).Cast<E>().ToList();
-            var header=nodes.SingleOrDefault(x=>Has(x,"chat-header__contact-name"));
+            var nodes=ChatNodes(root);
+            var header=ChatHeader(nodes);
             var editor=nodes.SingleOrDefault(x=>Has(x,"ExEditor-qq-msg-editor"));
-            var send=nodes.SingleOrDefault(x=>Has(x,"send-msg"));
-            Require(header?.Cached.Name==row.Name && editor!=null && send!=null,"无法核对 QQ 标题或输入框。");
+            var send=requireSend?nodes.SingleOrDefault(x=>Has(x,"send-msg")):null;
+            Require(header?.Cached.Name==row.Name && editor!=null && (!requireSend || send!=null),"无法核对 QQ 标题或输入框。");
             return new[]{editor,send};
         }
     }

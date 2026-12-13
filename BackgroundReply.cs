@@ -37,14 +37,15 @@ internal static partial class QQ {
             // A minimized Chromium client can restore itself on WM_ACTIVATE.
             Require(!IsMinimized(h),"QQ 已最小化，请恢复后点 × 收到托盘。");
         }
-        bool SameWindow() {
-            GetWindowThreadProcessId(handle,out int current);
-            return current==pid && GetForegroundWindow()!=handle;
+        public bool SameSource {
+            get {
+                GetWindowThreadProcessId(handle,out int current);
+                return current==pid && visible==IsWindowVisible(handle) && !IsMinimized(handle);
+            }
         }
-        public bool SameSource => SameWindow() && visible==IsWindowVisible(handle) && !IsMinimized(handle);
         public void Check() {
             Require(owner!=IntPtr.Zero && GetForegroundWindow()==owner,"侧边栏失去焦点，已停止。");
-            Require(SameSource,"QQ 窗口状态变化，已停止。");
+            Require(SameSource && GetForegroundWindow()!=handle,"QQ 窗口状态变化，已停止。");
         }
         // Reserve foreground focus only during short, window-directed input bursts.
         void Guard(Action action) {
@@ -71,14 +72,15 @@ internal static partial class QQ {
             if(!visible)Thread.Sleep(120);
             Check();
         }
-        public void Dispose() {
+        public void EndInput() {
             if(!active)return;
             active=false;
             foreach(uint msg in new[]{KillFocusMessage,Activate,NonClientActivate}) {
-                if(!SameWindow() || IsMinimized(handle) || visible!=IsWindowVisible(handle))break;
+                if(!SameSource || GetForegroundWindow()==handle)break;
                 Dispatch(handle,msg,IntPtr.Zero,IntPtr.Zero,0x22,250,out _);
             }
         }
+        public void Dispose() => EndInput();
         // A hidden renderer can accept text but ignore window-relative clicks.
         // Invoke the exact validated control. Never fall back after issuing Invoke.
         public void ActivateControl(E item,string expected,Action commit=null) {
@@ -122,20 +124,36 @@ internal static partial class QQ {
         }
     }
 
-    // A cleared editor alone is ambiguous. Require a new outgoing bubble whose text
-    // or matching list preview agrees with the draft. Never read other bubble bodies.
-    static string OutgoingId(Row row,string text=null) {
+    // Keep only the tail ID across the submit. Do not collect chat history.
+    static E[] Bubbles(IntPtr window) {
         var cache=new CacheRequest();
         cache.Add(E.ClassNameProperty);
-        E latest;
+        cache.Add(E.RuntimeIdProperty);
         using(cache.Activate()){
-            latest=E.FromHandle(row.Window).FindAll(TreeScope.Descendants,
+            return E.FromHandle(window).FindAll(TreeScope.Descendants,
                 new PropertyCondition(E.ControlTypeProperty,ControlType.Group)).Cast<E>()
-                .LastOrDefault(x=>Has(x,"msg-content-container"));
+                .Where(x=>Has(x,"msg-content-container")).ToArray();
         }
-        if(latest==null || !Has(latest,"container--self"))return null;
-        if(text!=null && row.Preview!=text && EditorText(latest)!=text)return null;
-        return string.Join(".",latest.GetRuntimeId());
+    }
+    static string BubbleId(E bubble) => string.Join(".",(int[])bubble.GetCachedPropertyValue(E.RuntimeIdProperty));
+
+    // Only a new self bubble can acknowledge the draft. If the conversation list
+    // item was rebuilt we also require continuity of the actual message pane.
+    internal static string ReplyId(string tail,string[] ids,bool sameRow,bool previewChangedToDraft,
+                                   Func<int,bool> mine,Func<int,string> body,string text) {
+        if(ids.Length==0)return null;
+        int anchor=tail==null?-1:Array.LastIndexOf(ids,tail);
+        int last=ids.Length-1;
+        if(anchor<0) {
+            // Empty or completely rebuilt pane: require independent evidence.
+            return sameRow && previewChangedToDraft && mine(last) && body(last)==text ? ids[last] : null;
+        }
+        for(int i=last;i>anchor;i--) {
+            if(!mine(i))continue;
+            var value=body(i);
+            if(value==text || (string.IsNullOrEmpty(value) && i==last && previewChangedToDraft))return ids[i];
+        }
+        return null;
     }
 
     internal static bool ValidText(string text) => !string.IsNullOrWhiteSpace(text) && text.Length<=500 &&
@@ -143,13 +161,18 @@ internal static partial class QQ {
 
     // After submission focus may move and QQ may replace the editor. Only read
     // freshly resolved controls. No keystrokes, clicks or resubmission here.
-    static bool MatchesSubmission(Row row,string text,string previous) {
-        var updated=Target(row);
-        if(!updated.Selected)return false;
-        var current=OutgoingId(updated,text);
-        if(current==null || current==previous)return false;
-        var editor=Controls(row)[0];
-        return Has(editor,"is-empty") && string.IsNullOrWhiteSpace(EditorText(editor));
+    static string SubmissionId(Row row,string text,string tail,string oldPreview) {
+        var updated=Read(row.Window).SingleOrDefault(x=>x.Name==row.Name);
+        if(updated==null || !updated.Selected)return null;
+        var bubbles=Bubbles(row.Window);
+        var id=ReplyId(tail,bubbles.Select(BubbleId).ToArray(),updated.Id==row.Id,
+            oldPreview!=text && updated.Preview==text,
+            i=>Has(bubbles[i],"container--self"),i=>EditorText(bubbles[i]),text);
+        if(id==null)return null;
+        // Recheck the exact current row, title and editor. QQ may already have
+        // removed or replaced the send button when it cleared the field.
+        var editor=Controls(updated,requireSend:false)[0];
+        return Has(editor,"is-empty") && string.IsNullOrWhiteSpace(EditorText(editor)) ? id : null;
     }
     internal static Delivery VerifySubmission(Func<bool> sameSource,Func<bool> matches,
                                                Action wait) {
@@ -208,7 +231,9 @@ internal static partial class QQ {
                     Thread.Sleep(85);
                     if(EditorText(edit)==text && controls[1].Current.IsEnabled)break;
                 }
-                var previous=OutgoingId(row);
+                var latest=Bubbles(row.Window).LastOrDefault();
+                var tail=latest==null?null:BubbleId(latest);
+                var oldPreview=Target(row).Preview;
                 pair=Controls(row);
                 Require(E.Equals(edit,pair[0]) && E.Equals(pair[1],controls[1]) && edit.Current.HasKeyboardFocus &&
                         !Has(pair[0],"is-empty") && EditorText(edit)==text && pair[1].Current.IsEnabled,
@@ -216,8 +241,15 @@ internal static partial class QQ {
                 // Only one submit is permitted, even if the response is slow or ambiguous.
                 try {client.ActivateControl(pair[1],"send-msg",()=>attempted=true);}
                 catch(Exception) when(attempted) { /* The action may already have reached QQ. */ }
-                return VerifySubmission(()=>client.SameSource,()=>MatchesSubmission(row,text,previous),
-                    ()=>Thread.Sleep(160));
+                // Restore tray focus before reading. The hidden renderer can defer
+                // its accessibility updates until internal activation has ended.
+                client.EndInput();
+                int poll=0;
+                string matchedId=null;
+                var result=VerifySubmission(()=>client.SameSource,
+                    ()=>(matchedId=SubmissionId(row,text,tail,oldPreview))!=null,
+                    ()=>Thread.Sleep(poll++<5?120:420));
+                return result==Delivery.Accepted ? Delivery.Confirmed(matchedId) : result;
             }
         } catch(Exception ex) {
             if(attempted)return Delivery.Unconfirmed;

@@ -7,9 +7,10 @@ using System.Windows.Media;
 
 namespace Sideband {
 internal sealed class ChatLine {
-    public readonly string Text,Time;
+    public readonly string Text,Time,PreviousId;
     public readonly bool Mine;
-    public ChatLine(string text,bool mine,string time) {
+    public ChatLine(string text,bool mine,string time,string previousId=null) {
+        PreviousId=previousId;
         Text=text; Mine=mine; Time=time??DateTime.Now.ToString("HH:mm");
     }
 }
@@ -101,6 +102,12 @@ internal sealed partial class App {
         // At the 30-line limit only the oldest row needs to leave the visual tree.
         if(feed.Children.Count>0 && session.Lines.Count>0 &&
             ((FloatingRow)feed.Children[0]).Line!=session.Lines[0])feed.Children.RemoveAt(0);
+        // A delayed acknowledgement may insert a row ahead of a quick reply.
+        for(int i=0;i<feed.Children.Count;i++) {
+            if(i<session.Lines.Count && ((FloatingRow)feed.Children[i]).Line==session.Lines[i])continue;
+            feed.Children.RemoveRange(i,feed.Children.Count-i);
+            break;
+        }
         for(int i=feed.Children.Count;i<session.Lines.Count;i++)
             feed.Children.Add(new FloatingRow(session.Lines[i],session.Row.Name,DragPanel,
                 session.Lines[i].Mine?replyMotion:messageMotion));
@@ -109,23 +116,63 @@ internal sealed partial class App {
         surface.LayoutUpdated-=FeedArranged;
         ClipBackdrop();
     }
-    // Keep the dimming gradient out of translucent controls, including partially
-    // visible tiles. Its slider should only affect the surrounding desktop.
+    Geometry backdropClip;
+    DrawingBrush backdropTransition;
+    readonly SolidColorBrush tileCover=new SolidColorBrush(Colors.Black);
+    readonly SolidColorBrush composerCover=new SolidColorBrush(Colors.Black);
+
+    // Build the cutouts once per layout, following the actual bevelled outlines.
+    // During a transition only the two mask opacities change.
     void ClipBackdrop() {
         if(!window.IsVisible || closingMotion || surface.ActualWidth<=0 || surface.ActualHeight<=0)return;
-        var clip=new GeometryGroup{FillRule=FillRule.EvenOdd};
-        clip.Children.Add(new RectangleGeometry(new Rect(surface.RenderSize)));
         Rect Bounds(FrameworkElement item)=>new Rect(item.TranslatePoint(new Point(),surface),item.RenderSize);
-        clip.Children.Add(new RectangleGeometry(Bounds(Get<Grid>("InputPlate"))));
-        clip.Children.Add(new RectangleGeometry(Bounds(Btn("Send"))));
+        Geometry Place(Geometry outline,Rect bounds) {
+            var shape=outline.Clone();
+            shape.Transform=new TranslateTransform(bounds.X,bounds.Y);
+            return shape;
+        }
+        var controls=new GeometryGroup();
+        controls.Children.Add(new RectangleGeometry(Bounds(Get<Grid>("InputPlate"))));
+        var send=Get<System.Windows.Shapes.Path>("SendPlate");
+        controls.Children.Add(Place(send.Data,Bounds(send)));
+        var tiles=new GeometryGroup();
         var viewport=Bounds(Get<ScrollViewer>("Scroll"));
         foreach(FloatingRow row in feed.Children) {
             var bounds=Bounds(row.Signal);
-            bounds.Intersect(viewport);
-            if(!bounds.IsEmpty)clip.Children.Add(new RectangleGeometry(bounds));
+            if(!bounds.IntersectsWith(viewport))continue;
+            var tile=Place(Signals.Plate,bounds);
+            if(!viewport.Contains(bounds))
+                tile=Geometry.Combine(tile,new RectangleGeometry(viewport),GeometryCombineMode.Intersect,null);
+            tiles.Children.Add(tile);
         }
+        var clip=new GeometryGroup{FillRule=FillRule.EvenOdd};
+        clip.Children.Add(new RectangleGeometry(new Rect(surface.RenderSize)));
+        clip.Children.Add(controls);
+        clip.Children.Add(tiles);
         clip.Freeze();
-        Get<System.Windows.Shapes.Path>("Backdrop").Clip=clip;
+        backdropClip=clip;
+        var mask=new DrawingGroup();
+        mask.Children.Add(new GeometryDrawing(Brushes.Black,null,clip));
+        mask.Children.Add(new GeometryDrawing(tileCover,null,tiles));
+        mask.Children.Add(new GeometryDrawing(composerCover,null,controls));
+        backdropTransition=new DrawingBrush(mask);
+        BlendBackdrop();
+    }
+    void BlendBackdrop() {
+        if(backdropClip==null)return;
+        var layer=Get<Grid>("BackdropLayer");
+        double tiles=identity.Opacity,controls=composer.Opacity;
+        // Keep the gradient continuous while the controls are hidden. At rest
+        // use only the static clip, preserving independent control transparency.
+        bool visible=tiles==1 && controls==1;
+        layer.Clip=visible?backdropClip:null;
+        if(visible || (tiles==0 && controls==0)) {
+            layer.OpacityMask=null;
+            return;
+        }
+        tileCover.Opacity=1-tiles*tiles;
+        composerCover.Opacity=1-controls*controls;
+        layer.OpacityMask=backdropTransition;
     }
     FloatingRow MessageAt(int index)=>(FloatingRow)feed.Children[index];
     void UpdateHint() {

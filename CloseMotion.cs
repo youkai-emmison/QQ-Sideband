@@ -83,6 +83,7 @@ internal sealed partial class App {
         if(t<=410)FadeLines(t);
         footer.Opacity=composer.Opacity=Text("Notice").Opacity=1-Ease(Step(t,65,200));
         identity.Opacity=1-Ease(Step(t,230,385));
+        BlendBackdrop();
         header.Opacity=1-Ease(Step(t,285,415));
         surface.Opacity=1-Ease(Step(t,420,662));
         using(var dc=lights.Drawing.Open()){

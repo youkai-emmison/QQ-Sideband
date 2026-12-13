@@ -8,6 +8,74 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 namespace Sideband {
 internal sealed partial class App {
+    void CheckLatestArrival(Action<bool,string> verify) {
+        void Poll(string text,string id,string previous,string body=null) {
+            ProcessRows(new List<Row>{new Row{Name="peer",Time="刚刚",Preview=text,Badge="",
+                Selected=true,Incoming=id!=null,TailId=id,PreviousId=previous,TailText=body}});
+        }
+        changes.Reset();
+        Poll("test1",null,null);
+        Poll("test2",null,null); // selected row refreshed while its title was unavailable
+        Poll("test2","b","a","test2");
+        verify(active!=null && active.Lines.Single().Text=="test2","deliver pending preview when header becomes available");
+        lastScan=DateTime.UtcNow;
+        verify(PollDue(lastScan.AddMilliseconds(250)),"single active chat polls on the next timer tick");
+        scanning=true;
+        verify(!PollDue(lastScan.AddSeconds(3)),"slow snapshot never overlaps another scan");
+        scanning=false;
+        Poll("test3","b","a","test2");
+        verify(active.Lines.Count==1,"stale bubble cannot replay test2");
+        Poll("test3","c","b","test3");StopMotion();window.UpdateLayout();
+        verify(active.Lines.Count==2 && MessageAt(1).Line.Text=="test3",
+            "display test3 on the first matching scan without test4");
+        Poll("test3","c","b");
+        Poll("test3","c","b");
+        verify(active.Lines.Count==2,"stable final message stays unique");
+        Poll("next","c","b","next");
+        Poll("next","c","b","next");
+        verify(active.Lines.Count==3 && active.Lines.Last().Text=="next",
+            "reused bubble ID requires a matching changed body and preview");
+        Clear();changes.Reset();lastScan=default(DateTime);
+    }
+    void CheckReplyOverlap(Action<bool,string> verify) {
+        Row Peer(string preview,string id,string prev,string body=null) => new Row {
+            Name="peer",Time="刚刚",Preview=preview,Badge="",Selected=true,InTray=true,
+            Incoming=true,TailId=id,PreviousId=prev,TailText=body
+        };
+        void Poll(Row row) => ProcessRows(new List<Row>{row});
+        changes.Reset();
+        Poll(Peer("8","a","prior","8"));
+        Poll(Peer("10","b","a","10"));StopMotion();
+        input.Text="reply";
+        var current=active;
+        current.Busy=true;Select(current);
+        Poll(Peer("11","b","a","10")); // preview updates before the bubble
+        Poll(Peer("11","c","b","11"));
+        var lateBadge=Peer("11","c","b");lateBadge.Badge="1条未读";
+        Poll(lateBadge);
+        Poll(Peer("11","c","b"));
+        Poll(Peer("112","c","b"));
+        Poll(Peer("[草稿]reply","c","b"));
+        Poll(Peer("11","c","b"));
+        Poll(Peer("reply","c","b")); // outgoing preview, old bubble
+        Poll(Peer("11","c","b"));
+        verify(current.Lines.Select(x=>x.Text).SequenceEqual(new[]{"10","11"}),
+            "one incoming 11 while sending despite preview, draft and tail refreshes");
+        verify(current.Busy && input.Text=="reply" && !current.CanSubmit,
+            "incoming refresh cannot resubmit the busy draft");
+        current.Complete("reply",Delivery.Accepted);Select(current);
+        Poll(Peer("11","c","b"));StopMotion();window.UpdateLayout();
+        verify(current.Lines.Count==3 && current.Lines.Count(x=>x.Mine)==1 &&
+            feed.Children.Count==3 && input.Text=="","only one local reply and no repeated incoming row");
+        input.Text="12";current.Busy=true;Select(current);
+        var early=Peer("11","d","c");early.TailText="12";
+        Poll(early);
+        Poll(Peer("12","d","c"));
+        verify(current.Lines.Count==4 && !current.Lines.Last().Mine && current.Lines.Last().Text=="12",
+            "verified peer text can equal the draft and arrive before its preview");
+        current.Complete("12",Delivery.Accepted);
+        Clear();changes.Reset();
+    }
     void CheckConcurrentChats(Action<bool,string> verify) {
         Row Writing()=>new Row{Name="writing",Time="刚刚",Preview="first",Selected=true,InTray=true,Badge=""};
         Row Background(int n)=>new Row{Name="background",Time="刚刚",Preview=n==0?"old":"1",
@@ -180,7 +248,50 @@ internal static class Tests {
         if(!ok)throw new Exception(title);
         Console.WriteLine("PASS "+title);
     }
-    public static int Run(){
+    static void CheckReplyEvidence() {
+        // Test IDs model the QQ pane. A null body represents a peer message.
+        bool Match(string anchor,string[] ids,string[] bodies,bool sameRow=true,bool preview=false) =>
+            QQ.ReplyId(anchor,ids,sameRow,preview,i=>bodies[i]!=null,i=>{
+                if(bodies[i]==null || ids[i]==anchor)throw new Exception("read unrelated message");
+                return bodies[i];
+            },"123")!=null;
+        var appended=new[]{"before","sent"};
+        var mine=new[]{null,"123"};
+        Assert(Match("before",appended,mine),"new self bubble confirms before the list preview refreshes");
+        Assert(Match("before",appended,mine,false),"same pane confirms after conversation row is rebuilt");
+        Assert(Match("before",new[]{"before","sent","in1","in2"},new[]{null,"123",null,null}),
+            "incoming messages after submit do not hide the reply");
+        Assert(!Match("sent",appended,mine,true,true),"existing matching bubble cannot confirm a new send");
+        Assert(!Match("before",new[]{"old","before","in"},new[]{"123",null,null},true,true),
+            "incoming echo never confirms an older identical reply");
+        Assert(Match("before",appended,new[]{"123","123"}),"a second identical reply needs a new bubble");
+        Assert(!Match("before",appended,new[]{null,"different"},true,true),
+            "preview cannot override conflicting bubble text");
+        Assert(Match("before",appended,new[]{null,""},true,true) &&
+            !Match("before",appended,new[]{null,""}),"empty body needs an independently changed preview");
+        Assert(!Match("missing",appended,mine,false,true) && !Match("missing",appended,mine),
+            "reject disconnected pane without independent evidence");
+        Assert(Match("missing",appended,mine,true,true),"pane replacement needs stable row, body and preview");
+        Assert(!Match(null,new string[0],new string[0],true,true),"no bubble cannot confirm submission");
+    }
+    static void CheckPreviewParts() {
+        string Preview(string body,string label,string number) {
+            var children=new Dictionary<string,string[]> {
+                {"content",new[]{"contact","18:12",body,label}}, {label,new[]{"wrapper"}}, {"wrapper",new[]{number}}
+            };
+            var nodes=QQ.Descendants<string>("content",
+                n=>children.TryGetValue(n,out var items)?items:Array.Empty<string>(),
+                n=>children.ContainsKey(n) && QQ.IsUnreadLabel(n));
+            return string.Concat(nodes.Skip(2));
+        }
+        Assert(Preview("11","2条未读消息","2")=="11","unread 2 never turns 11 into 112");
+        Assert(Preview("112","2 条未读","2")=="112" && Preview("2","2条未读","2")=="2",
+            "keep real numeric messages and suffixes");
+        Assert(Preview("hello","99+ 条未读消息","99+")=="hello","exclude capped unread subtree");
+    }
+    public static int Run(bool offline=false){
+        CheckPreviewParts();
+        CheckReplyEvidence();
         Assert(QQ.ValidText("中文标点，OK 👍") && QQ.ValidText(new string('a',500)),"Unicode single-line reply");
         Assert(!QQ.ValidText(" ") && !QQ.ValidText("a\rb") && !QQ.ValidText("a\nb") &&
             !QQ.ValidText("a\u2028b") && !QQ.ValidText(new string('a',501)),"reject invalid replies");
@@ -190,16 +301,24 @@ internal static class Tests {
         Assert(Count(Test("old"))==0,"ignore existing");
         Assert(Count(Test("new"))==1,"show incoming");
         Assert(Count(Test("new"))==0,"deduplicate");
-        Assert(Count(Test("new","2条未读"))==1,"repeated message");
+        Assert(Count(Test("new","2条未读"))+Count(Test("new","2条未读"))==1,"repeated message");
         Assert(Count(Test("read",""))==0,"ignore read");
         Assert(Count(Test("one"),Test("two"))==0,"duplicate names");
+        c.Reset(); Count(Test("8",""));
+        Assert(Count(Test("10"))==1 && Count(Test("10","2条未读"))==0 &&
+            Count(Test("11","2条未读"))==1 && Count(Test("11","2条未读"))==0,
+            "badge before preview does not repeat 10");
+        c.Reset(); Count(Test("8",""));
+        Assert(Count(Test("10"))==1 && Count(Test("11"))==1 &&
+            Count(Test("11","2条未读"))==0 && Count(Test("11","2条未读"))==0,
+            "preview before badge does not repeat 11");
         var s=new Session();s.Add("hello");s.Activity=DateTime.UtcNow.AddSeconds(-61);
         Assert(s.Expired,"60 s timeout");s.Draft="typing";
         Assert(!s.Expired,"keep draft");
         var selected=Test("I sent this","");
         selected.Selected=true;
         Assert(Count(selected)==0,"ignore own preview");
-        selected.Incoming=true;selected.Preview="received";
+        selected.Incoming=true;selected.TailId="peer-reply";selected.TailText="received";
         Assert(Count(selected)==1,"receive follow-up");
         var next=Test("archived message");next.Time="昨天";
         Assert(Count(next)==0,"discard old message");
@@ -214,7 +333,7 @@ internal static class Tests {
         Assert(Count(tray)==0,"ignore tray drafts");
         c.Reset();
         Row Bubble(int id)=>new Row{Name="same",Preview="1",Badge="",Time="刚刚",InTray=true,
-            Selected=true,Incoming=true,TailId="bubble"+id,PreviousId="bubble"+(id-1)};
+            Selected=true,Incoming=true,TailId="bubble"+id,PreviousId="bubble"+(id-1),TailText="1"};
         Assert(Count(Bubble(0))==0,"ignore initial selected message");
         int delivered=0;
         for(int i=1;i<=8;i++) {
@@ -264,6 +383,7 @@ internal static class Tests {
         bool sourceOk=true;
         Assert(QQ.VerifySubmission(()=>sourceOk,()=>{sourceOk=false;return true;},()=>{})==Delivery.Unconfirmed,
             "reject source change during verification");
+        if(offline)return 0;
         var snapshots=QQ.Windows().SelectMany(h=>QQ.Read(h,snapshot:true)).ToList();
         Assert(snapshots.All(row=>row.Element==null && !string.IsNullOrEmpty(row.Id)),
             "polling keeps identity without live UI automation controls");

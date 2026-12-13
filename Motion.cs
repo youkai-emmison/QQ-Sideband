@@ -59,6 +59,7 @@ internal sealed partial class App {
         openingMotion=false;
         surface.Clip=null;
         surface.Opacity=header.Opacity=identity.Opacity=composer.Opacity=footer.Opacity=1;
+        BlendBackdrop();
         foreach(FloatingRow row in feed.Children) {
             var label=row.Body;
             label.OpacityMask=null;
@@ -88,6 +89,7 @@ internal sealed partial class App {
             identity.Opacity=Ease(Step(t,510,705));
             composer.Opacity=Ease(Step(t,735,935));
             footer.Opacity=Ease(Step(t,800,1000));
+            BlendBackdrop();
             using(var dc=lights.Drawing.Open()){
                 if(t<180) {
                     surface.Clip=Geometry.Empty;

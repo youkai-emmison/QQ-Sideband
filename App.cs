@@ -9,7 +9,6 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Forms=System.Windows.Forms;
 using System.Reflection;
@@ -17,9 +16,10 @@ using Microsoft.Win32;
 
 namespace Sideband {
 internal sealed class Delivery {
-    public readonly string Error;
-    Delivery(string error){Error=error;}
+    public readonly string Error,BubbleId;
+    Delivery(string error,string bubbleId=null){Error=error;BubbleId=bubbleId;}
     public static readonly Delivery Accepted=new Delivery("");
+    public static Delivery Confirmed(string bubbleId)=>new Delivery("",bubbleId);
     public static readonly Delivery Unconfirmed=new Delivery("发送结果未知，已保留草稿并锁定本轮相同内容。请先核对 QQ。");
     public static Delivery Failed(string cause)=>new Delivery(cause);
 }
@@ -38,14 +38,23 @@ internal sealed class Session {
     public void Complete(string text,Delivery outcome) {
         Busy=false;
         Error=outcome.Error;
-        if(outcome==Delivery.Accepted){Add(text,true);Draft="";}
+        if(outcome==Delivery.Accepted || outcome.BubbleId!=null) {
+            // A peer can reply before the send acknowledgement returns.
+            int before=outcome.BubbleId==null?-1:Lines.FindLastIndex(x=>x.PreviousId==outcome.BubbleId);
+            if(before<0)Add(text,true);
+            else {
+                Lines.Insert(before,new ChatLine(text,true,Lines[before].Time));
+                if(Lines.Count>30)Lines.RemoveAt(0);
+            }
+            Draft="";
+        }
         if(outcome==Delivery.Unconfirmed)uncertain.Add(Fingerprint(text));
         Touch();
     }
     public DateTime Activity=DateTime.UtcNow;
     public readonly List<ChatLine> Lines=new List<ChatLine>();
-    public void Add(string text,bool mine=false,string time=null) {
-        Lines.Add(new ChatLine(text,mine,time));
+    public void Add(string text,bool mine=false,string time=null,string previousId=null) {
+        Lines.Add(new ChatLine(text,mine,time,previousId));
         if(Lines.Count>30) Lines.RemoveAt(0);
         Touch();
     }
@@ -88,12 +97,10 @@ internal sealed partial class App {
         }
         return brush;
     }
-    [STAThread] static int Main(string[] args) {
-        if(args.Contains("--check")) {try {return Tests.Run();} catch(Exception ex){Console.WriteLine(ex.GetType().FullName+" "+ex.Message);return 1;}}
-        bool preview=args.Contains("--render")||args.Contains("--test-ui");
-        using(var mutex=new Mutex(true,@"Local\QQ-Sideband-"+(preview?"preview":"tray"),out bool first)){
+    [STAThread] static int Main() {
+        using(var mutex=new Mutex(true,@"Local\QQ-Sideband-tray",out bool first)){
             if(!first) {
-                if(!preview && EventWaitHandle.TryOpenExisting(@"Local\QQ-Sideband-Show",out var signal))
+                if(EventWaitHandle.TryOpenExisting(@"Local\QQ-Sideband-Show",out var signal))
                     using(signal)signal.Set();
                 return 0;
             }
@@ -102,11 +109,6 @@ internal sealed partial class App {
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             var hud=new App();
             hud.Init();
-            if(args.Contains("--test-ui")) {
-                try {hud.CheckUI();return 0;}
-                catch(Exception ex){Console.WriteLine("FAIL "+ex.GetType().Name+" "+ex.Message);return 1;}
-            }
-            if(preview) {hud.Render();return 0;}
             using(var wake=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\QQ-Sideband-Show")){
                 hud.Start(wake);
                 app.Run();
@@ -215,20 +217,22 @@ internal sealed partial class App {
     }
     bool paused;
     int epoch;
-    // Sending is serialized separately. A slow reply must not suspend other conversations.
+    // Use each 250 ms timer tick during chat and every third tick while idle.
+    // Keep a little slack for timer jitter, and never overlap two UIA scans.
     bool PollDue(DateTime now) => !locked && !stopped && !useBridge && !paused && !scanning &&
-        (now-lastScan).TotalMilliseconds >= (sessions.Count>1 || active?.Busy==true ? 450 : 900);
+        (now-lastScan).TotalMilliseconds >= (sessions.Count>1 || active?.Demo==false ? 220 : 700);
     async void Scan() {
         scanning=true;
         lastScan=DateTime.UtcNow;
         int token=epoch;
         bool minimized=false;
+        var tails=changes.CurrentTails();
         try {
             var rows=await Task.Run(()=>{
                 var all=new List<Row>();
                 foreach(var handle in QQ.Windows()) {
                     minimized|=QQ.IsMinimized(handle);
-                    try {all.AddRange(QQ.Read(handle,snapshot:true));}
+                    try {all.AddRange(QQ.Read(handle,snapshot:true,tails:tails));}
                     catch(System.Windows.Automation.ElementNotAvailableException) { }
                 }
                 return all;
@@ -246,8 +250,9 @@ internal sealed partial class App {
     void ProcessRows(List<Row> rows) {
         foreach(var row in changes.Update(rows).AsEnumerable().Reverse()) {
             if(!row.Matches(names))continue;
-            // The list can show our own new text before the outgoing bubble appears.
-            if(row.Selected && string.IsNullOrEmpty(row.Badge) &&
+            // Only a list-only fallback can be an ambiguous echo. A verified
+            // peer bubble may legitimately contain the same text as our draft.
+            if(!row.HasBubble &&
                 sessions.TryGetValue(row.Key,out var target) && target.Busy &&
                 target.Draft.Trim()==row.Preview)continue;
             Receive(row);
@@ -269,7 +274,7 @@ internal sealed partial class App {
         row.Element=null;
         s.Row=row;
         s.Unavailable+=row.Unavailable;
-        s.Add(row.Preview);
+        s.Add(row.Message,previousId:s.Busy && row.HasBubble ? row.PreviousId : null);
         if(active==null||s==active||demo||(!active.Keep&&!input.IsKeyboardFocused&&!window.IsMouseOver)) Select(s,true);
         else {s.Pending+=1+row.Unavailable;Tabs();}
     }
@@ -280,7 +285,7 @@ internal sealed partial class App {
     void End(Session s,bool animate=false) {
         if(s==null||s.Busy)return;
         sessions.Remove(s.Row.Key);
-        s.Lines.Clear();s.Draft="";s.Row.Preview="";
+        s.Lines.Clear();s.Draft="";s.Row.Preview="";s.Row.TailText=null;
         if(s!=active){Tabs();return;}
         active=null;
         if(sessions.Count>0)Select(sessions.Values.First());
@@ -331,7 +336,8 @@ internal sealed partial class App {
         input.ToolTip=s.Demo?"本地演示，不发送真实消息":"回复 "+s.Row.Name+" · "+peer;
         Text("Notice").Text=s.Error;
         Text("Notice").Visibility=s.Error==""?Visibility.Collapsed:Visibility.Visible;
-        Text("SendLabel").Text=s.Busy?"核对中":"SEND";
+        Text("SendLabel").Text=s.Busy?"SENDING":"SEND";
+        Get<System.Windows.Shapes.Path>("SendArrow").Visibility=s.Busy?Visibility.Collapsed:Visibility.Visible;
         Btn("Dismiss").IsEnabled=Btn("Next").IsEnabled=!s.Busy;
         input.IsReadOnly=s.Busy;
         if(input.Text!=s.Draft){input.Text=s.Draft;input.CaretIndex=input.Text.Length;}
@@ -377,6 +383,7 @@ internal sealed partial class App {
             else result=await Task.Run(()=>QQ.Reply(recipient,text,sidebar));
         } catch {result=Delivery.Unconfirmed;}
         if(!sessions.ContainsValue(s))return;
+        if(result.BubbleId!=null)changes.NoteSent(recipient.Key,result.BubbleId);
         s.Complete(text,result);if(s==active)Select(s);
     }
     static HashSet<string> Parse(string text) => new HashSet<string>(text.Split('\n').Select(x=>x.Trim()).Where(x=>x!=""),StringComparer.Ordinal);
@@ -463,112 +470,6 @@ internal sealed partial class App {
         };
         buttons.Children.Add(demo);buttons.Children.Add(save);panel.Children.Add(buttons);
         options.Closed+=(a,b)=>{ApplyTransparency(savedTransparency);options=null;stateLabel=null;};options.Show();options.Activate();
-    }
-    void CheckUI(){
-        void Verify(bool condition,string label){
-            if(!condition)throw new Exception(label);
-            Console.WriteLine("PASS "+label);
-        }
-        Demo();
-        Verify(window.IsVisible && active.Demo && active.Lines.Count==1,"new session");
-        Verify(SendKey(Key.Enter,ModifierKeys.None,false) && SendKey(Key.Enter,ModifierKeys.Control,false),"Enter and Ctrl+Enter");
-        Verify(!SendKey(Key.Enter,ModifierKeys.None,true) && !SendKey(Key.ImeProcessed,ModifierKeys.None,false)
-            && !SendKey(Key.Enter,ModifierKeys.Shift,false),"protect IME and other modifiers");
-        input.Text="draft";
-        Receive(new Row{Name="second",Preview="hello"});
-        Verify(active.Demo && sessions.Count==2 && active.Draft=="draft","preserve draft on incoming");
-        Cycle();
-        Verify(input.Text=="" && active.Row.Name=="second","separate inputs");
-        End(active);
-        Verify(input.Text=="draft" && active.Demo,"restore draft");
-        Btn("Send").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Verify(active.Lines.Count==2 && active.Lines.Last().Mine && input.Text=="","local button reply");
-        input.Text="本地回车测试";
-        var enter=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(input),Environment.TickCount,Key.Enter)
-            {RoutedEvent=Keyboard.PreviewKeyDownEvent};
-        input.RaiseEvent(enter);
-        Verify(enter.Handled && active.Lines.Count==3 && active.Lines.Last().Text=="本地回车测试" &&
-            input.Text=="","local Enter reply");
-        Btn("Send").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Verify(active.Lines.Count==3,"ignore duplicate submit after draft is cleared");
-        End(active);
-        Verify(active==null && !window.IsVisible && sessions.Count==0,"close");
-        Demo();
-        Verify(active.Lines.Count==1 && input.Text=="","fresh exchange");
-        Verify(Parse("A\n B \nA").SetEquals(new[]{"A","B"}) && Parse("").Count==0,"filters");
-        End(active);
-        CheckConcurrentChats(Verify);
-        CheckFloating(Verify);
-        var slider=AddTransparency(new StackPanel());
-        var root=Get<Grid>("Root");
-        Verify(backdropFill.Opacity==1 && slider.Value==0,"original style by default");
-        slider.Value=35;
-        Verify(active.Demo && window.IsVisible && backdropFill.Opacity==0.65 && root.Opacity==1,"live preview on backdrop only");
-        StopMotion();
-        CheckBackdrop(Verify);
-        input.Text="keep this";
-        slider.Value=90;
-        Verify(Math.Abs(backdropFill.Opacity-0.1)<0.001 && input.Text=="keep this","preserve draft while adjusting");
-        End(active);
-        Demo();
-        Verify(Math.Abs(backdropFill.Opacity-0.1)<0.001,"opacity survives next entrance");
-        slider.Value=0;
-        Verify(backdropFill.Opacity==1,"reset transparency");
-        End(active);
-        Demo();
-        ApplyTransparency(15);
-        var start=new Point(window.Left,window.Top);
-        StartMotion(true);
-        MotionFrame(100);
-        Verify(surface.Opacity==0 && lights.Drawing.Children.Count>0,"lock signal before showing content");
-        MotionFrame(288);
-        Verify(surface.Clip.Bounds.Height>0 && surface.Clip.Bounds.Height<surface.ActualHeight,"open from local center");
-        var label=MessageAt(0).Body;
-        MotionFrame(685);
-        var gradient=(LinearGradientBrush)label.OpacityMask;
-        Verify(gradient.GradientStops.Count>=4 && gradient.GradientStops[0].Color.A>gradient.GradientStops[2].Color.A,"line-by-line reveal");
-        Verify(window.Left==start.X && window.Top==start.Y && backdropFill.Opacity==0.85 && root.Opacity==1,"preserve location and transparency");
-        StopMotion();
-        Verify(surface.Clip==null && surface.Opacity==1 && label.OpacityMask==null && lights.Drawing.Children.Count==0,"clean interruption");
-        StartMotion(false);
-        MotionFrame(110);
-        Verify(surface.Clip==null && lights.Drawing.Children.Count==0 && label.OpacityMask!=null,"follow-up without lock signal");
-        End(active);
-        Verify(!motionWatch.IsRunning && !openingMotion,"stop rendering on close");
-        CheckClose(Verify);
-        string temp=Path.GetTempFileName();
-        try {
-            File.WriteAllText(temp,"37");
-            Verify(ReadTransparency(temp)==37,"read saved transparency");
-            File.WriteAllText(temp,"101");
-            Verify(ReadTransparency(temp)==0,"ignore invalid transparency");
-            var custom=new Point(-420,152);
-            WritePosition(temp,custom);
-            Verify(ReadPosition(temp)==custom,"save and reload position on left monitor");
-            WritePosition(temp,null);
-            Verify(ReadPosition(temp)==null,"reset position");
-            var bounds=new Rect(-1200,0,1200,800);
-            Verify(Fit(custom,bounds,408,300)==custom,"preserve placement");
-            Verify(Fit(new Point(-200,730),bounds,408,300)==new Point(-408,500),"keep growing panel on screen");
-            Verify(Fit(new Point(-3500,-90),bounds,408,300)==new Point(-1200,0),"recover offscreen placement");
-        } finally {File.Delete(temp);}
-    }
-    void Render() {
-        var sample=new Session{Row=new Row{Name="NANA"}};
-        sample.Add("我到天台了。\n你那边能看到流星雨吗？",false,"22:41");
-        sample.Add("看得到，等我两分钟。",true,"22:42");
-        sample.Add("好，我在霓虹灯牌旁边等你。",false,"22:42");
-        sessions.Add(sample.Row.Key,sample);
-        sessions.Add("preview",new Session{Pending=3});
-        Select(sample);StopMotion();
-        sample.Activity=DateTime.UtcNow.AddSeconds(-15);Countdown();
-        window.Background=Color("#09192A");
-        window.UpdateLayout();
-        var bmp=new RenderTargetBitmap((int)window.ActualWidth*2,(int)Math.Ceiling(window.ActualHeight)*2,192,192,PixelFormats.Pbgra32);
-        bmp.Render(window);
-        var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(bmp));
-        using(var file=File.Create("preview.png"))encoder.Save(file);
-        window.Hide();
     }
 }
 }
