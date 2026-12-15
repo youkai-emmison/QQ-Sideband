@@ -1,0 +1,373 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="ARASAKA · SIDEBAND" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+ ShowInTaskbar="False" Topmost="True" ShowActivated="False" Width="416" SizeToContent="Height"
+ FontFamily="Microsoft YaHei UI" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Foreground="#F2ECE7">
+ <!--
+  ==========================================================================
+  荒坂 Sideband 侧边栏主面板（Panel.xaml）
+  说明：本文件是侧边栏主窗口的完整 XAML 布局与资源；C# 通过 x:Name 查找元素，
+        所有命名元素（Backdrop/Header/Feed/Composer/Input/Send/Footer/CardFrame 等）都必须保留。
+  改美术/主题：
+    · 颜色/渐变/切角卡片路径在 <Window.Resources>（CardShape、FrameStroke、SendFill、InputFill 等）
+    · 立体层次：多层半透明描边模拟红色辉光 + 偏移实体背板（全局 SoftwareOnly 渲染，勿加大面积模糊/阴影 Effect）
+    · 背景元素：BackdropLayer、斜纹 hatch、竖向「アラサカ」水印、扫描线、顶光、底部压暗
+    · 顶部 Header / 滚动区 Scroll+Feed / ScrollNav / 输入区 Composer / Footer / CardFrame 切角外框
+    · 字体由 C# 在运行时写入（App.DisplayBold/DisplayBook），此处 FontFamily 为回退值
+  ==========================================================================
+ -->
+ <Window.Resources>
+  <SolidColorBrush x:Key="Aqua" Color="#FF1438"/>
+  <SolidColorBrush x:Key="Bone" Color="#F2ECE7"/>
+  <SolidColorBrush x:Key="Muted" Color="#A8928C"/>
+  <SolidColorBrush x:Key="Asaka" Color="#E4002B"/>
+  <SolidColorBrush x:Key="CapriPink" Color="#FF2B5A"/>
+  <SolidColorBrush x:Key="CapriGreen" Color="#2BFF7A"/>
+  <Geometry x:Key="CardShape">M238.933 0.5L249.5 10.9951V17.0322H238.638V20.7363H249.5V409.5H11.0586L0.5 398.996V382.958H11.3525V379.264H0.5V0.5H238.933Z</Geometry>
+  <LinearGradientBrush x:Key="FrameStroke" StartPoint="0,0" EndPoint="1,1">
+   <GradientStop Offset="0" Color="#FFFF6278"/><GradientStop Offset="0.35" Color="#E6FF1438"/><GradientStop Offset="1" Color="#B38F0018"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="SendFill" StartPoint="0,0" EndPoint="0,1">
+   <GradientStop Offset="0" Color="#F24A0714"/><GradientStop Offset="0.45" Color="#E61C0309"/><GradientStop Offset="1" Color="#F20A0104"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="SendFillHover" StartPoint="0,0" EndPoint="0,1">
+   <GradientStop Offset="0" Color="#FFC4102B"/><GradientStop Offset="0.5" Color="#F25E0518"/><GradientStop Offset="1" Color="#FF8A0016"/>
+  </LinearGradientBrush>
+  <LinearGradientBrush x:Key="InputFill" StartPoint="0,0" EndPoint="0,1">
+   <GradientStop Offset="0" Color="#FF030203"/><GradientStop Offset="0.32" Color="#FA060204"/><GradientStop Offset="1" Color="#F70D0205"/>
+  </LinearGradientBrush>
+  <DropShadowEffect x:Key="Contrast" ShadowDepth="1" BlurRadius="5" Direction="270" Color="#120003" Opacity="1"/>
+  <DropShadowEffect x:Key="RedGlow" ShadowDepth="0" BlurRadius="14" Color="#E4002B" Opacity="0.55"/>
+  <DropShadowEffect x:Key="CardShadow" ShadowDepth="4" BlurRadius="16" Direction="270" Color="#000000" Opacity="0.9"/>
+  <DropShadowEffect x:Key="PlateShadow" ShadowDepth="3" BlurRadius="12" Direction="270" Color="#000000" Opacity="0.8"/>
+  <DropShadowEffect x:Key="RedBloom" ShadowDepth="0" BlurRadius="16" Color="#FF1438" Opacity="0.6"/>
+  <DropShadowEffect x:Key="ButtonGlow" ShadowDepth="0" BlurRadius="9" Color="#FF1438" Opacity="0.55"/>
+  <Style TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Foreground" Value="#C9A9A2"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#33E4002B"/><Setter Property="Foreground" Value="#FFF3F0"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.65"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="HudButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="#73120408"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Grid SnapsToDevicePixels="True">
+     <Border x:Name="Bd" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Padding="{TemplateBinding Padding}">
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     </Border>
+     <Border Height="1" VerticalAlignment="Top" Margin="1,1,1,0" Background="#26FFFFFF" IsHitTestVisible="False"/>
+     <Border Height="6" VerticalAlignment="Bottom" Margin="1,0,1,1" IsHitTestVisible="False">
+      <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Offset="0" Color="#00000000"/><GradientStop Offset="1" Color="#66000000"/></LinearGradientBrush></Border.Background>
+     </Border>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True">
+      <Setter Property="Background" Value="#38FF1438"/><Setter Property="BorderBrush" Value="#CCFF1438"/><Setter Property="Foreground" Value="#FFF3F0"/>
+      <Setter TargetName="Bd" Property="Effect" Value="{StaticResource ButtonGlow}"/>
+     </Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.65"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Grid x:Name="Root" Margin="8,4,8,10">
+  <!-- 2077 立体层：多层描边模拟红色辉光 + 下沉背板（不使用模糊特效，拖动更流畅） -->
+  <Canvas IsHitTestVisible="False">
+   <Path Data="{StaticResource CardShape}" Stretch="Fill" Width="{Binding ActualWidth, ElementName=Surface}" Height="{Binding ActualHeight, ElementName=Surface}"
+    Fill="#00FFFFFF" Stroke="#1FFF1438" StrokeThickness="12"/>
+   <Path Data="{StaticResource CardShape}" Stretch="Fill" Width="{Binding ActualWidth, ElementName=Surface}" Height="{Binding ActualHeight, ElementName=Surface}"
+    Fill="#00FFFFFF" Stroke="#33FF1438" StrokeThickness="8"/>
+   <Path Data="{StaticResource CardShape}" Stretch="Fill" Width="{Binding ActualWidth, ElementName=Surface}" Height="{Binding ActualHeight, ElementName=Surface}"
+    Fill="#00FFFFFF" Stroke="#59FF1438" StrokeThickness="5"/>
+  </Canvas>
+  <Canvas IsHitTestVisible="False" Margin="4,5,0,0">
+   <Path Data="{StaticResource CardShape}" Stretch="Fill" Width="{Binding ActualWidth, ElementName=Surface}" Height="{Binding ActualHeight, ElementName=Surface}"
+    Fill="#F0090105" Stroke="#99FF1438" StrokeThickness="1.2"/>
+  </Canvas>
+  <Grid x:Name="Surface">
+  <Canvas IsHitTestVisible="False">
+   <Canvas.OpacityMask>
+    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+     <GradientStop Offset="0" Color="Black"/><GradientStop Offset="1" Color="Black"/>
+    </LinearGradientBrush>
+   </Canvas.OpacityMask>
+   <Grid x:Name="BackdropLayer" Width="400" Height="{Binding ActualHeight, ElementName=Root}">
+   <Path x:Name="Backdrop" Stretch="Fill" Data="M0 0H400V400H0Z">
+    <Path.Fill>
+     <RadialGradientBrush RadiusX="0.72" RadiusY="0.74" Center="0.5,0.42">
+      <GradientStop Offset="0" Color="#FC1B0309"/>
+      <GradientStop Offset="0.5" Color="#FA0C0205"/>
+      <GradientStop Offset="0.84" Color="#F5070206"/>
+      <GradientStop Offset="1" Color="#FF020103"/>
+     </RadialGradientBrush>
+    </Path.Fill>
+    <Path.OpacityMask>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Offset="0" Color="Black"/><GradientStop Offset="1" Color="Black"/>
+     </LinearGradientBrush>
+    </Path.OpacityMask>
+   </Path>
+   </Grid>
+  </Canvas>
+   <!-- 玻璃面板高光与底部压暗（2077 卡片层次） -->
+   <Rectangle Height="86" VerticalAlignment="Top" IsHitTestVisible="False" Opacity="0.6">
+    <Rectangle.Fill>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#22FFFFFF"/><GradientStop Offset="0.35" Color="#0AFFB0B8"/><GradientStop Offset="1" Color="#00FFFFFF"/>
+     </LinearGradientBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+   <Rectangle Height="96" VerticalAlignment="Bottom" IsHitTestVisible="False">
+    <Rectangle.Fill>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#00000000"/><GradientStop Offset="1" Color="#B3000000"/>
+     </LinearGradientBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+   <Rectangle Width="5" HorizontalAlignment="Left" Margin="0,16,0,16" IsHitTestVisible="False">
+    <Rectangle.Fill>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Offset="0" Color="#55FF1438"/><GradientStop Offset="1" Color="#00FF1438"/>
+     </LinearGradientBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+   <!-- 荒坂血红顶光 -->
+   <Rectangle Height="150" VerticalAlignment="Top" Opacity="0.55" IsHitTestVisible="False">
+    <Rectangle.Fill>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#66C40018"/><GradientStop Offset="1" Color="#00C40018"/>
+     </LinearGradientBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+   <!-- 官方角色卡式斜向暗纹（Cyberpunk: Edgerunners 2 官网） -->
+   <Rectangle IsHitTestVisible="False" Opacity="0.55">
+    <Rectangle.Fill>
+     <DrawingBrush TileMode="Tile" Viewport="0,0,12,12" ViewportUnits="Absolute" Stretch="None">
+      <DrawingBrush.Drawing>
+       <GeometryDrawing>
+        <GeometryDrawing.Pen><Pen Brush="#0CFF1438" Thickness="1"/></GeometryDrawing.Pen>
+        <GeometryDrawing.Geometry><LineGeometry StartPoint="0,12" EndPoint="12,0"/></GeometryDrawing.Geometry>
+       </GeometryDrawing>
+      </DrawingBrush.Drawing>
+     </DrawingBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+   <!-- 竖向荒坂水印（官方日语「アラサカ」） -->
+   <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0" Opacity="0.26" IsHitTestVisible="False">
+    <TextBlock Text="ア" FontFamily="Yu Gothic UI, Meiryo UI, MS Gothic" FontWeight="Bold" FontSize="48" Foreground="#FF3040" HorizontalAlignment="Center" LineHeight="50" LineStackingStrategy="BlockLineHeight"/>
+    <TextBlock Text="ラ" FontFamily="Yu Gothic UI, Meiryo UI, MS Gothic" FontWeight="Bold" FontSize="48" Foreground="#FF3040" HorizontalAlignment="Center" LineHeight="50" LineStackingStrategy="BlockLineHeight"/>
+    <TextBlock Text="サ" FontFamily="Yu Gothic UI, Meiryo UI, MS Gothic" FontWeight="Bold" FontSize="48" Foreground="#FF3040" HorizontalAlignment="Center" LineHeight="50" LineStackingStrategy="BlockLineHeight"/>
+    <TextBlock Text="カ" FontFamily="Yu Gothic UI, Meiryo UI, MS Gothic" FontWeight="Bold" FontSize="48" Foreground="#FF3040" HorizontalAlignment="Center" LineHeight="50" LineStackingStrategy="BlockLineHeight"/>
+   </StackPanel>
+   <!-- 扫描线 -->
+   <Rectangle IsHitTestVisible="False" Opacity="0.5">
+    <Rectangle.Fill>
+     <DrawingBrush TileMode="Tile" Viewport="0,0,4,4" ViewportUnits="Absolute" Stretch="None">
+      <DrawingBrush.Drawing>
+       <GeometryDrawing Brush="#12FF3040">
+        <GeometryDrawing.Geometry><RectangleGeometry Rect="0,0,4,1"/></GeometryDrawing.Geometry>
+       </GeometryDrawing>
+      </DrawingBrush.Drawing>
+     </DrawingBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+   <!-- 荒坂官方角色卡切角外框（官网 character-frame）+ 2077 立体描边 -->
+   <Canvas IsHitTestVisible="False">
+    <!-- 内侧暗影倒角 -->
+    <Path Data="{StaticResource CardShape}" Stretch="Fill" Canvas.Left="1.6" Canvas.Top="1.6" Width="{Binding ActualWidth, ElementName=Surface}" Height="{Binding ActualHeight, ElementName=Surface}"
+     Stroke="#AA000000" StrokeThickness="2.4" IsHitTestVisible="False"/>
+    <!-- 外层红色辉光（分层描边代替模糊特效） -->
+    <Path Data="{StaticResource CardShape}" Stretch="Fill" Width="{Binding ActualWidth, ElementName=Surface}" Height="{Binding ActualHeight, ElementName=Surface}"
+     Stroke="#1FFF1438" StrokeThickness="10" IsHitTestVisible="False"/>
+    <Path Data="{StaticResource CardShape}" Stretch="Fill" Width="{Binding ActualWidth, ElementName=Surface}" Height="{Binding ActualHeight, ElementName=Surface}"
+     Stroke="#33FF1438" StrokeThickness="6" IsHitTestVisible="False"/>
+    <!-- 主描边：左上受光高光 → 右下暗红 -->
+    <Path x:Name="CardFrame" Stretch="Fill" Width="{Binding ActualWidth, ElementName=Surface}" Height="{Binding ActualHeight, ElementName=Surface}"
+     Data="{StaticResource CardShape}" Stroke="{StaticResource FrameStroke}" StrokeThickness="1.5" IsHitTestVisible="False"/>
+    <!-- 顶部刃口高光 -->
+    <Path Stroke="#99FFB3BC" StrokeThickness="1" Data="M14 1.2H238" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="4,0,0,0" IsHitTestVisible="False" Opacity="0.75"/>
+   </Canvas>
+   <!-- HUD 四角内标 -->
+   <Path Stroke="#59FF1438" StrokeThickness="1.2" Data="M0 9V0H9" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="7,7,0,0" Width="9" Height="9" Stretch="None" IsHitTestVisible="False"/>
+   <Path Stroke="#59FF1438" StrokeThickness="1.2" Data="M0 0H9V9" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,7,7,0" Width="9" Height="9" Stretch="None" IsHitTestVisible="False"/>
+   <Path Stroke="#59FF1438" StrokeThickness="1.2" Data="M0 0V9H9" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="7,0,0,7" Width="9" Height="9" Stretch="None" IsHitTestVisible="False"/>
+   <Path Stroke="#59FF1438" StrokeThickness="1.2" Data="M9 0V9H0" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,7,7" Width="9" Height="9" Stretch="None" IsHitTestVisible="False"/>
+  <StackPanel Margin="4,9,4,10">
+   <!-- 顶部荒坂警示条 -->
+   <Rectangle Height="3" Margin="0,0,0,6" IsHitTestVisible="False">
+    <Rectangle.Fill>
+     <DrawingBrush TileMode="Tile" Viewport="0,0,18,4" ViewportUnits="Absolute" Stretch="None">
+      <DrawingBrush.Drawing>
+       <DrawingGroup>
+        <GeometryDrawing Brush="#D9FF1438" Geometry="M0,0 H11 L9,4 H0 Z"/>
+        <GeometryDrawing Brush="#CCFF5A6E" Geometry="M13,0 H14 V4 H13 Z"/>
+        <GeometryDrawing Brush="#B3FCEE0A" Geometry="M16,1 H17 V3 H16 Z"/>
+       </DrawingGroup>
+      </DrawingBrush.Drawing>
+     </DrawingBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+   <!-- ===== 顶栏：Logo / 标题 / 状态 / 模式 / 联系人 / 会话切换 / 快捷语 / 设置 / 结束 ===== -->
+   <Grid x:Name="Header" Background="Transparent" Cursor="SizeAll" Height="52" Margin="0,0,0,10">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
+    <StackPanel VerticalAlignment="Center">
+     <Image x:Name="Logo" Height="30" Stretch="Uniform" HorizontalAlignment="Left" RenderOptions.BitmapScalingMode="HighQuality"/>
+     <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+      <TextBlock x:Name="Caption" Text="アラサカ重工 · 2077" Foreground="#D06A72" FontFamily="Yu Gothic UI" FontSize="9" VerticalAlignment="Center"/>
+      <Ellipse x:Name="StatusDot" Width="5" Height="5" Fill="#FF2A3C" Margin="7,0,5,0" VerticalAlignment="Center" Opacity="0.72"/>
+      <TextBlock x:Name="HudMode" Text="SIM" Foreground="#D06A72" FontFamily="Consolas" FontSize="9" VerticalAlignment="Center"/>
+     </StackPanel>
+    </StackPanel>
+    <DockPanel Grid.Column="1" Margin="9,0,8,0" VerticalAlignment="Center">
+     <TextBlock x:Name="Contact" Foreground="#D9C7C1" Visibility="Collapsed" Margin="0,0,8,0" FontSize="11.5" TextTrimming="CharacterEllipsis" MaxWidth="128"/>
+     <Grid Height="7" VerticalAlignment="Center">
+      <Border Height="1" VerticalAlignment="Center"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#C2FF1438" Offset="0"/><GradientStop Color="#18FF1438" Offset="1"/>
+      </LinearGradientBrush></Border.Background></Border>
+      <Path Data="M0 7L4 3H0Z" Fill="#CCFF1438" HorizontalAlignment="Left" VerticalAlignment="Top" Width="4" Height="4"/>
+     </Grid>
+    </DockPanel>
+    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="Next" Padding="4,2" Margin="0,0,3,0" FontSize="11" Foreground="#E3C9C3" ToolTip="切换本轮会话" Visibility="Collapsed" Style="{StaticResource HudButton}" BorderThickness="1" BorderBrush="#26FF1438">
+      <StackPanel Orientation="Horizontal">
+       <TextBlock x:Name="SessionCount" VerticalAlignment="Center"/>
+       <Border x:Name="Badge" Margin="6,0,0,0" MinWidth="18" Height="18" Padding="3,0" Background="#FF2B5A">
+        <TextBlock x:Name="Unread" Foreground="#180002" FontFamily="Bahnschrift" FontWeight="Bold" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+       </Border>
+       <Path Stroke="#D9C7C1" StrokeThickness="1.3" Data="M1 1L6 6 1 11" VerticalAlignment="Center" Margin="7,0,1,0"/>
+      </StackPanel>
+     </Button>
+     <Button x:Name="Quick" Width="27" Height="28" ToolTip="常用语 · Ctrl+Q" Style="{StaticResource HudButton}" BorderThickness="1" BorderBrush="#1AFF1438" Margin="0,0,2,0">
+      <Path Stroke="#FF7A86" StrokeThickness="1.4" Data="M1 3L6 8 1 13 M8 13H14"/>
+     </Button>
+     <Button x:Name="Settings" Width="29" Height="28" ToolTip="背景透明度、位置与会话设置" Style="{StaticResource HudButton}" BorderThickness="1" BorderBrush="#1AFF1438" Margin="0,0,2,0">
+      <Path Stroke="#FF7A86" StrokeThickness="1.4" Data="M0,2 H5 M9,2 H16 M0,8 H10 M14,8 H16 M0,14 H3 M7,14 H16 M5,0 H9 V4 H5 Z M10,6 H14 V10 H10 Z M3,12 H7 V16 H3 Z"/>
+     </Button>
+     <Button x:Name="Dismiss" Width="24" Height="28" ToolTip="结束本轮交流并清空" Style="{StaticResource HudButton}" BorderThickness="1" BorderBrush="#1AFF1438">
+      <Path Stroke="#FF4A58" StrokeThickness="1.5" Data="M1 1L14 14 M14 1L1 14" Margin="4,0,0,0"/>
+     </Button>
+    </StackPanel>
+   </Grid>
+   <Grid Height="15" Margin="0,0,0,8" IsHitTestVisible="False">
+    <Border Background="#800A0205" BorderBrush="#B3FF1438" BorderThickness="2,0,0,0" Padding="6,0,0,0" HorizontalAlignment="Stretch">
+     <TextBlock x:Name="HudLine" Text="&gt; MESSAGES // SIMULATION · RX 0000 · TX 0000 · UN 00 · CH 0000" FontFamily="Consolas" FontSize="9" Foreground="#C97E87" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    </Border>
+    <Border Height="1" VerticalAlignment="Bottom" Background="#26FF1438"/>
+    <Border Height="1" VerticalAlignment="Top" Background="#14FFFFFF"/>
+   </Grid>
+   <Grid x:Name="Identity">
+    <StackPanel>
+   <Grid x:Name="ScrollNav" Visibility="Collapsed" Margin="0,0,0,6" Height="24" Background="#CC160409">
+    <Button x:Name="Earlier" Content="↑ 上翻" Padding="9,1" FontSize="11.5" Foreground="{StaticResource Aqua}" HorizontalAlignment="Left" ToolTip="查看本轮较早的消息，也可以使用滚轮"/>
+    <TextBlock x:Name="MessageCount" FontSize="11.5" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#B49A94"/>
+    <Button x:Name="Later" Content="下翻 ↓" Padding="9,1" FontSize="11.5" Foreground="{StaticResource Aqua}" HorizontalAlignment="Right" ToolTip="查看本轮较新的消息"/>
+   </Grid>
+     <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Hidden" MaxHeight="314" Focusable="False" Background="Transparent">
+      <StackPanel x:Name="Feed"/>
+     </ScrollViewer>
+    </StackPanel>
+   </Grid>
+   <TextBlock x:Name="Notice" FontSize="12.5" Foreground="#FFB9BE" Background="#CC3A0009" Padding="12,5" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
+   <!-- ===== 输入区：下沉背板 InputPlate + 内凹渐变输入框 + 发送键 Send ===== -->
+   <Grid x:Name="Composer" Height="46" Margin="0,5,0,0">
+    <!-- 输入框下沉背板（2077 立体厚度） -->
+    <Border Margin="0,0,100,0" Background="#E6080103" BorderBrush="#4DFF1438" BorderThickness="1" IsHitTestVisible="False">
+     <Border.RenderTransform><TranslateTransform Y="4"/></Border.RenderTransform>
+    </Border>
+    <Grid x:Name="InputPlate" Margin="0,0,100,0">
+     <Grid.Background>
+      <StaticResource ResourceKey="InputFill"/>
+     </Grid.Background>
+     <Border BorderBrush="#3DFF1438" BorderThickness="1,1,1,0"/>
+     <Border BorderThickness="0,0,0,1.5" VerticalAlignment="Bottom">
+      <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+       <GradientStop Offset="0" Color="#CCFF1438"/><GradientStop Offset="0.55" Color="#66FF1438"/><GradientStop Offset="1" Color="#B3FF1438"/>
+      </LinearGradientBrush></Border.Background>
+     </Border>
+     <!-- 内凹顶部阴影 -->
+     <Border Height="9" VerticalAlignment="Top" IsHitTestVisible="False">
+      <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+       <GradientStop Offset="0" Color="#B3000000"/><GradientStop Offset="1" Color="#00000000"/>
+      </LinearGradientBrush></Border.Background>
+     </Border>
+     <Border Height="1" VerticalAlignment="Bottom" Margin="0,0,0,1.5" Background="#26FF9AA6" IsHitTestVisible="False"/>
+     <Path Stroke="#CCFF1438" StrokeThickness="1.3" Data="M0.5 7.5V0.5H7.5" HorizontalAlignment="Left" VerticalAlignment="Top" Stretch="None" IsHitTestVisible="False"/>
+     <Path Stroke="#CCFF1438" StrokeThickness="1.3" Data="M8 0.5H0.5V8" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,0.5,0.5" Stretch="None" IsHitTestVisible="False"/>
+     <Path Fill="#66FF1438" Data="M0 0H10L0 10Z" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="0,0,0,1.5" Width="10" Height="10" IsHitTestVisible="False"/>
+     <TextBlock Text="&gt;" FontFamily="Consolas" FontSize="15" Foreground="#FF2B5A" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.95"/>
+     <Border x:Name="IdleMark" Width="7" Height="14" Background="#CCFF1438" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="26,0,0,0" IsHitTestVisible="False"/>
+     <TextBlock x:Name="Placeholder" Text="输入回复…" Margin="40,0,0,0" Foreground="#8A5660" FontSize="13.5" VerticalAlignment="Center" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+     <TextBlock x:Name="EnterHint" Text="TX ↵" Margin="0,0,11,0" FontFamily="Consolas" FontSize="9.5" Foreground="#B4656C" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
+     <TextBox x:Name="Input" MaxLength="500" Padding="26,0,46,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" Foreground="#F5EEEA" CaretBrush="#FF2B5A" SelectionBrush="#80FF1438" SelectionTextBrush="#FFF0F1" FontSize="14.5" IsUndoEnabled="False"/>
+    </Grid>
+    <Button x:Name="Send" Width="93" HorizontalAlignment="Right" ToolTip="发送  Enter 或 Ctrl + Enter" Opacity="1" Background="Transparent">
+     <Grid Width="93" Height="46">
+      <!-- 发送键实体厚度阴影 -->
+      <Path Fill="#D9040102" Stroke="#33FF1438" StrokeThickness="1" Data="M0.5 0.5H92.5V45.5H0.5Z" IsHitTestVisible="False">
+       <Path.RenderTransform><TranslateTransform X="3" Y="3"/></Path.RenderTransform>
+      </Path>
+      <Path x:Name="SendPlate" Data="M0.5 0.5H92.5V45.5H0.5Z" StrokeThickness="1.4">
+       <Path.Style><Style TargetType="Path">
+        <Setter Property="Fill" Value="{StaticResource SendFill}"/><Setter Property="Stroke" Value="#F2FF1438"/>
+        <Style.Triggers>
+        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+         <Setter Property="Fill" Value="{StaticResource SendFillHover}"/><Setter Property="Stroke" Value="#FFFF8A98"/>
+        </DataTrigger>
+        <Trigger Property="IsEnabled" Value="False">
+         <Setter Property="Fill" Value="#66120004"/><Setter Property="Stroke" Value="#55A08080"/>
+        </Trigger></Style.Triggers>
+       </Style></Path.Style>
+      </Path>
+      <!-- 顶部受光刃口 + 底部压暗 -->
+      <Path Stroke="#99FFB0BA" StrokeThickness="1" Data="M1.5 1.5H90.5" IsHitTestVisible="False"/>
+      <Path Stroke="#66000000" StrokeThickness="1.5" Data="M1 44.5H91" IsHitTestVisible="False"/>
+      <Path Stroke="#66FF5C70" StrokeThickness="1" Data="M1 36H40 M1 39H28 M60 3H90 M78 43L90 31" IsHitTestVisible="False"/>
+      <Path Fill="#E6FF1438" Data="M92.5 0.5V9L84 0.5Z" IsHitTestVisible="False"/>
+      <Path Fill="#99FF1438" Data="M0.5 45.5V39L7 45.5Z" IsHitTestVisible="False"/>
+      <TextBlock Text="TX" FontFamily="Consolas" FontSize="8" Foreground="#D47A84" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="7,5,0,0" IsHitTestVisible="False"/>
+      <TextBlock Text="2077" FontFamily="Consolas" FontSize="7" Foreground="#99545C" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,6,4" IsHitTestVisible="False"/>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,1">
+       <TextBlock x:Name="SendLabel" FontFamily="Bahnschrift, Microsoft YaHei UI" FontSize="12" FontWeight="Bold" Foreground="#FF8A95" Text="S E N D" Effect="{StaticResource Contrast}"/>
+       <Path x:Name="SendArrow" Margin="6,0,0,0" VerticalAlignment="Center" Stroke="#FF8A95" StrokeThickness="1.5" Data="M0 6H13 M7 0L13 6 7 12"/>
+      </StackPanel>
+     </Grid>
+    </Button>
+   </Grid>
+   <Grid x:Name="Footer" Height="19" Margin="0,8,0,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Path Stroke="#C4585F" StrokeThickness="1.1" Data="M7 1A6 6 0 1 0 7.01 1M7 4V7L10 9" VerticalAlignment="Center"/>
+    <TextBlock Grid.Column="1" Text="PURGE" FontFamily="Consolas" FontSize="8" Foreground="#9A525C" VerticalAlignment="Center" Margin="6,0,0,0" IsHitTestVisible="False"/>
+    <Grid Grid.Column="2" Height="7" Margin="9,0" VerticalAlignment="Center">
+     <Border Height="2" VerticalAlignment="Center" Background="#26000000" BorderBrush="#3DFF1438" BorderThickness="0.6"/>
+     <Border x:Name="Progress" RenderTransformOrigin="0,0" Height="2.5" VerticalAlignment="Center">
+      <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+       <GradientStop Offset="0" Color="#8F0016"/><GradientStop Offset="0.55" Color="#FF1438"/><GradientStop Offset="1" Color="#FF6B7E"/>
+      </LinearGradientBrush></Border.Background>
+      <Border.RenderTransform><ScaleTransform/></Border.RenderTransform>
+     </Border>
+     <Grid IsHitTestVisible="False">
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Border Grid.Column="0" Width="1" Height="7" Background="#66FF1438" HorizontalAlignment="Right"/>
+      <Border Grid.Column="1" Width="1" Height="7" Background="#66FF1438" HorizontalAlignment="Right"/>
+      <Border Grid.Column="2" Width="1" Height="7" Background="#66FF1438" HorizontalAlignment="Right"/>
+      <Border Grid.Column="3" Width="1" Height="7" Background="#66FF1438" HorizontalAlignment="Right"/>
+      <Border Grid.Column="4" Width="1" Height="7" Background="#66FF1438" HorizontalAlignment="Right"/>
+      <Border Grid.Column="5" Width="1" Height="7" Background="#66FF1438" HorizontalAlignment="Right"/>
+     </Grid>
+    </Grid>
+    <TextBlock x:Name="Counter" Grid.Column="3" VerticalAlignment="Center" Foreground="#E09299" FontFamily="Consolas" FontSize="12.5" Text="60 s" MinWidth="34" TextAlignment="Right"/>
+   </Grid>
+  </StackPanel>
+  </Grid>
+ </Grid>
+</Window>

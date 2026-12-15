@@ -6,3 +6,17 @@
 bin/
 obj/
 .vs/
+dist/
+__pycache__/
+*.zip
+.env
+.env.*
+ai.json
+ai-key.dat
+automation.json
+local-v11.bin
+include.txt
+position.txt
+pet.txt
+transparency.txt
+code/tools/arasaka-reference.jpg

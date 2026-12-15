@@ -1,0 +1,175 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="ARASAKA · SIDEBAND" WindowStyle="None" ResizeMode="NoResize" AllowsTransparency="True" Background="Transparent"
+ ShowInTaskbar="False" Topmost="True" ShowActivated="False" Width="408" SizeToContent="Height"
+ FontFamily="Microsoft YaHei UI" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" Foreground="#F2ECE7">
+ <Window.Resources>
+  <SolidColorBrush x:Key="Aqua" Color="#FF2A3C"/>
+  <SolidColorBrush x:Key="Bone" Color="#F2ECE7"/>
+  <SolidColorBrush x:Key="Muted" Color="#A8928C"/>
+  <SolidColorBrush x:Key="Asaka" Color="#E4002B"/>
+  <DropShadowEffect x:Key="Contrast" ShadowDepth="1" BlurRadius="5" Direction="270" Color="#120003" Opacity="1"/>
+  <DropShadowEffect x:Key="RedGlow" ShadowDepth="0" BlurRadius="14" Color="#E4002B" Opacity="0.55"/>
+  <Style TargetType="Button">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Foreground" Value="#C9A9A2"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#33E4002B"/><Setter Property="Foreground" Value="#FFF3F0"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value="0.65"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <Grid x:Name="Root" Margin="4,4,4,6">
+  <Grid x:Name="Surface">
+  <Canvas IsHitTestVisible="False">
+   <Canvas.OpacityMask>
+    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+     <GradientStop Offset="0" Color="Transparent"/><GradientStop Offset=".085" Color="Black"/>
+     <GradientStop Offset=".915" Color="Black"/><GradientStop Offset="1" Color="Transparent"/>
+    </LinearGradientBrush>
+   </Canvas.OpacityMask>
+   <Grid x:Name="BackdropLayer" Width="400" Height="{Binding ActualHeight, ElementName=Root}">
+   <Path x:Name="Backdrop" Stretch="Fill" Data="M0 0H400V400H0Z">
+    <Path.Fill>
+     <RadialGradientBrush RadiusX="0.72" RadiusY="0.74" Center="0.5,0.42">
+      <GradientStop Offset="0" Color="#E00E0206"/>
+      <GradientStop Offset="0.52" Color="#D2070305"/>
+      <GradientStop Offset="0.82" Color="#8C050308"/>
+      <GradientStop Offset="1" Color="#00050305"/>
+     </RadialGradientBrush>
+    </Path.Fill>
+    <Path.OpacityMask>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Offset="0" Color="Transparent"/><GradientStop Offset=".07" Color="Black"/>
+      <GradientStop Offset=".93" Color="Black"/><GradientStop Offset="1" Color="Transparent"/>
+     </LinearGradientBrush>
+    </Path.OpacityMask>
+   </Path>
+   </Grid>
+  </Canvas>
+   <!-- 荒坂血红顶光 -->
+   <Path Stretch="Fill" Data="M0 0H400V150H0Z" Opacity="0.55">
+    <Path.Fill>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Offset="0" Color="#66C40018"/><GradientStop Offset="1" Color="#00C40018"/>
+     </LinearGradientBrush>
+    </Path.Fill>
+   </Path>
+   <!-- 竖向荒坂水印 -->
+   <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" Opacity="0.085" IsHitTestVisible="False">
+    <TextBlock Text="荒" FontFamily="Microsoft YaHei UI" FontWeight="Bold" FontSize="74" Foreground="#FF3040" HorizontalAlignment="Center" LineHeight="72" LineStackingStrategy="BlockLineHeight"/>
+    <TextBlock Text="坂" FontFamily="Microsoft YaHei UI" FontWeight="Bold" FontSize="74" Foreground="#FF3040" HorizontalAlignment="Center" LineHeight="72" LineStackingStrategy="BlockLineHeight"/>
+   </StackPanel>
+   <!-- 扫描线 -->
+   <Rectangle IsHitTestVisible="False" Opacity="0.5">
+    <Rectangle.Fill>
+     <DrawingBrush TileMode="Tile" Viewport="0,0,4,4" ViewportUnits="Absolute" Stretch="None">
+      <DrawingBrush.Drawing>
+       <GeometryDrawing Brush="#12FF3040">
+        <GeometryDrawing.Geometry><RectangleGeometry Rect="0,0,4,1"/></GeometryDrawing.Geometry>
+       </GeometryDrawing>
+      </DrawingBrush.Drawing>
+     </DrawingBrush>
+    </Rectangle.Fill>
+   </Rectangle>
+   <!-- HUD 四角 -->
+   <Path Stroke="#80E4002B" StrokeThickness="1.4" Data="M0 14V0H14" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="3,3,0,0" Width="14" Height="14" Stretch="None" IsHitTestVisible="False"/>
+   <Path Stroke="#80E4002B" StrokeThickness="1.4" Data="M0 0H14V14" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,3,3,0" Width="14" Height="14" Stretch="None" IsHitTestVisible="False"/>
+   <Path Stroke="#80E4002B" StrokeThickness="1.4" Data="M0 0V14H14" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="3,0,0,3" Width="14" Height="14" Stretch="None" IsHitTestVisible="False"/>
+   <Path Stroke="#80E4002B" StrokeThickness="1.4" Data="M14 0V14H0" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,3,3" Width="14" Height="14" Stretch="None" IsHitTestVisible="False"/>
+  <StackPanel Margin="2,9,2,10">
+   <Grid x:Name="Header" Background="Transparent" Cursor="SizeAll" Height="30" Margin="0,0,0,16" Effect="{StaticResource Contrast}">
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <!-- 荒坂三刃标 -->
+     <Path Stroke="#FF4A58" StrokeThickness="1.6" Data="M1 17L7 2L13 17 M3.5 12H10.5 M16 17V5H19" VerticalAlignment="Center" Effect="{StaticResource RedGlow}"/>
+     <Border Width="3" Height="15" Background="#E4002B" Margin="8,0,8,0" VerticalAlignment="Center"/>
+     <TextBlock x:Name="Caption" Text="ARASAKA" Foreground="#F5F0EB" FontFamily="Bahnschrift, Microsoft YaHei UI" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+    </StackPanel>
+    <DockPanel Grid.Column="1" Margin="9,0,8,0" VerticalAlignment="Center">
+     <TextBlock x:Name="Contact" Foreground="#D9C7C1" Visibility="Collapsed" Margin="0,0,8,0" FontSize="12" TextTrimming="CharacterEllipsis" MaxWidth="118"/>
+     <Border Height="1"><Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+       <GradientStop Color="#A2E4002B" Offset="0"/><GradientStop Color="#18E4002B" Offset="1"/>
+     </LinearGradientBrush></Border.Background></Border>
+    </DockPanel>
+    <StackPanel Grid.Column="2" Orientation="Horizontal">
+     <Button x:Name="Next" Padding="4,2" Margin="0,0,3,0" FontSize="12" Foreground="#E3C9C3" ToolTip="切换本轮会话" Visibility="Collapsed">
+      <StackPanel Orientation="Horizontal">
+       <TextBlock x:Name="SessionCount" VerticalAlignment="Center"/>
+       <Border x:Name="Badge" Margin="7,0,0,0" MinWidth="19" Height="19" Padding="3,0" Background="#FF2A3C">
+        <TextBlock x:Name="Unread" Foreground="#180002" FontFamily="Bahnschrift" FontWeight="Bold" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+       </Border>
+       <Path Stroke="#D9C7C1" StrokeThickness="1.3" Data="M1 1L6 6 1 11" VerticalAlignment="Center" Margin="8,0,1,0"/>
+      </StackPanel>
+     </Button>
+     <Button x:Name="Settings" Width="31" ToolTip="背景透明度、位置与会话设置">
+      <Path Stroke="#FF7A86" StrokeThickness="1.4" Data="M0,2 H5 M9,2 H16 M0,8 H10 M14,8 H16 M0,14 H3 M7,14 H16 M5,0 H9 V4 H5 Z M10,6 H14 V10 H10 Z M3,12 H7 V16 H3 Z"/>
+     </Button>
+     <Button x:Name="Dismiss" Width="25" ToolTip="结束本轮交流并清空">
+      <Path Stroke="#FF4A58" StrokeThickness="1.5" Data="M1 1L14 14 M14 1L1 14" Margin="5,0,0,0"/>
+     </Button>
+    </StackPanel>
+   </Grid>
+   <Grid x:Name="Identity">
+    <StackPanel>
+   <Grid x:Name="ScrollNav" Visibility="Collapsed" Margin="0,0,0,6" Height="24" Background="#CC160409">
+    <Button x:Name="Earlier" Content="↑ 上翻" Padding="9,1" FontSize="12" Foreground="{StaticResource Aqua}" HorizontalAlignment="Left" ToolTip="查看本轮较早的消息，也可以使用滚轮"/>
+    <TextBlock x:Name="MessageCount" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="#B49A94"/>
+    <Button x:Name="Later" Content="下翻 ↓" Padding="9,1" FontSize="12" Foreground="{StaticResource Aqua}" HorizontalAlignment="Right" ToolTip="查看本轮较新的消息"/>
+   </Grid>
+     <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Hidden" MaxHeight="358" Focusable="False" Background="Transparent" Effect="{StaticResource Contrast}">
+      <StackPanel x:Name="Feed"/>
+     </ScrollViewer>
+    </StackPanel>
+   </Grid>
+   <TextBlock x:Name="Notice" FontSize="13" Foreground="#FFB9BE" Background="#CC3A0009" Padding="8,5" TextWrapping="Wrap" Margin="0,0,0,9" Visibility="Collapsed"/>
+   <Grid x:Name="Composer" Height="45" Margin="0,5,0,0">
+    <Grid x:Name="InputPlate" Margin="0,0,98,0">
+     <Grid.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Color="#E6080507" Offset="0"/><GradientStop Color="#D90F0306" Offset="1"/>
+     </LinearGradientBrush></Grid.Background>
+     <Border BorderThickness="0,0,0,1" BorderBrush="#55E4002B"/>
+     <Border x:Name="IdleMark" Width="2" Height="17" Background="{StaticResource Aqua}" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,0,0" IsHitTestVisible="False"/>
+     <TextBlock x:Name="EnterHint" Text="ENTER ↵" Margin="0,0,12,0" FontFamily="Consolas" FontSize="12" Foreground="#B4656C" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
+     <TextBox x:Name="Input" MaxLength="500" Padding="10,0" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" Foreground="#F5EEEA" CaretBrush="#FF2A3C" FontSize="15" IsUndoEnabled="False"/>
+    </Grid>
+    <Button x:Name="Send" Width="90" HorizontalAlignment="Right" ToolTip="SEND  Enter 或 Ctrl + Enter" Opacity="1" Background="Transparent">
+     <Grid Width="90" Height="45">
+      <Path x:Name="SendPlate" Data="M0.5 .5H89.5V34L79 44.5H.5Z" StrokeThickness="1">
+       <Path.Style><Style TargetType="Path">
+        <Setter Property="Fill" Value="#D9A30013"/><Setter Property="Stroke" Value="#FFFF3B4E"/>
+        <Style.Triggers>
+        <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Button}}" Value="True">
+         <Setter Property="Fill" Value="#F2CC001C"/>
+        </DataTrigger>
+        <Trigger Property="IsEnabled" Value="False">
+         <Setter Property="Fill" Value="#66120004"/><Setter Property="Stroke" Value="#55A08080"/>
+        </Trigger></Style.Triggers>
+       </Style></Path.Style>
+      </Path>
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+       <TextBlock x:Name="SendLabel" FontFamily="Bahnschrift, Microsoft YaHei UI" FontSize="14" FontWeight="Bold" Foreground="#FFEDEF" Text="SEND" Effect="{StaticResource Contrast}"/>
+       <Path x:Name="SendArrow" Margin="7,0,0,0" VerticalAlignment="Center" Stroke="#FF8A94" StrokeThickness="1.5" Data="M0 7H15 M8 0L15 7 8 14"/>
+      </StackPanel>
+     </Grid>
+    </Button>
+   </Grid>
+   <Grid x:Name="Footer" Height="18" Margin="0,9,0,0" Effect="{StaticResource Contrast}">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Path Stroke="#C4585F" StrokeThickness="1.1" Data="M7 1A6 6 0 1 0 7.01 1M7 4V7L10 9" VerticalAlignment="Center"/>
+    <Grid Grid.Column="1" Height="1.5" Margin="10,0" Background="#3DE4002B">
+     <Border x:Name="Progress" RenderTransformOrigin="0,0" Background="#E4002B"><Border.RenderTransform><ScaleTransform/></Border.RenderTransform></Border>
+    </Grid>
+    <TextBlock x:Name="Counter" Grid.Column="2" VerticalAlignment="Center" Foreground="#D98A90" FontFamily="Consolas" FontSize="13" Text="60 s"/>
+   </Grid>
+  </StackPanel>
+  </Grid>
+ </Grid>
+</Window>
